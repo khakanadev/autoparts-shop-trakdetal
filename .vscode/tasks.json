@@ -1,0 +1,16 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "Запустить всё", "type": "shell", "command": "docker compose up --build -d", "problemMatcher": [] },
+    { "label": "Остановить всё", "type": "shell", "command": "docker compose down", "problemMatcher": [] },
+    { "label": "Пересоздать базу с нуля", "type": "shell", "command": "docker compose down -v && docker compose up --build -d", "problemMatcher": [] },
+    { "label": "Тесты (все, с базой)", "type": "shell", "command": "docker compose --profile test run --rm test", "group": "test", "problemMatcher": [] },
+    { "label": "Тесты (юнит, без Docker)", "type": "shell", "command": "npm --prefix server run test:unit && npm --prefix web test", "group": "test", "problemMatcher": [] },
+    { "label": "Линтер", "type": "shell", "command": "npm --prefix server run lint && npm --prefix web run lint", "problemMatcher": ["$eslint-stylish"] },
+    { "label": "Импорт прайс-листа", "type": "shell", "command": "docker compose run --rm --no-deps api node dist/cli.js import /srv/exchange/price_list.csv", "problemMatcher": [] },
+    { "label": "Сгенерировать заказы", "type": "shell", "command": "docker compose run --rm --no-deps api node dist/cli.js simulate --count 40 --seed 42", "problemMatcher": [] },
+    { "label": "Отчёт в консоль", "type": "shell", "command": "docker compose run --rm --no-deps api node dist/cli.js report", "problemMatcher": [] },
+    { "label": "Резервная копия БД", "type": "shell", "command": "docker compose exec -T db pg_dump -U autoparts -Fc autoparts > autoparts.dump", "problemMatcher": [] },
+    { "label": "Фронтенд (разработка)", "type": "shell", "command": "npm --prefix web run dev", "isBackground": true, "problemMatcher": [] }
+  ]
+}

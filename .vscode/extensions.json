@@ -1,0 +1,11 @@
+{
+  "recommendations": [
+    "ms-azuretools.vscode-docker",
+    "dbaeumer.vscode-eslint",
+    "styled-components.vscode-styled-components",
+    "ckolkman.vscode-postgres",
+    "gitlab.gitlab-workflow",
+    "jebbs.plantuml",
+    "vitest.explorer"
+  ]
+}

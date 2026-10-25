@@ -1,0 +1,8 @@
+.env
+.git
+.gitlab
+.vscode
+**/node_modules
+**/dist
+docs
+web
