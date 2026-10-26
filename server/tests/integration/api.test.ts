@@ -1,0 +1,148 @@
+// Интеграционные тесты на настоящей PostgreSQL. Без переменной DB_HOST пропускаются,
+// поэтому юнит-тесты можно запускать на машине без базы.
+import { readFileSync } from "node:fs";
+import request from "supertest";
+import type { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "../../src/api/app.js";
+import { settingsFromEnv } from "../../src/config.js";
+import { applySchema, createPool } from "../../src/db.js";
+
+const enabled = Boolean(process.env.DB_HOST);
+const TOKEN = "test-token";
+
+// Тесты пересоздают схему, поэтому работают только с отдельной тестовой базой
+if (enabled && !String(process.env.DB_NAME).endsWith("_test")) {
+  throw new Error("интеграционные тесты запускаются только на базе с именем *_test");
+}
+
+describe.skipIf(!enabled)("API на реальной базе", () => {
+  let pool: Pool;
+  let app: ReturnType<typeof createApp>;
+
+  const partId = async (sku: string) =>
+    (await pool.query<{ id: number }>("SELECT id FROM part WHERE sku = $1", [sku])).rows[0].id;
+  const qty = async (sku: string) =>
+    (await pool.query<{ qty: number }>("SELECT s.qty FROM stock s JOIN part p ON p.id = s.part_id WHERE p.sku = $1", [sku])).rows[0].qty;
+
+  beforeAll(async () => {
+    process.env.LOG_SILENT = "1";
+    pool = createPool(settingsFromEnv());
+    // Чистая база перед прогоном: пересоздаём схему public и применяем скрипты заново
+    await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+    await applySchema(pool);
+    await applySchema(pool); // второй прогон проверяет идемпотентность скриптов
+    app = createApp(pool, TOKEN);
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+  });
+
+  it("повторное применение seed.sql не дублирует данные", async () => {
+    const r = await pool.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM part");
+    expect(r.rows[0].n).toBe(30);
+  });
+
+  it("подбор по марке, модели и году учитывает диапазон применимости", async () => {
+    const makes = (await request(app).get("/api/makes")).body as { id: number; name: string }[];
+    const volvo = makes.find((m) => m.name === "Volvo")!;
+    const models = (await request(app).get(`/api/models?makeId=${volvo.id}`)).body as { id: number; name: string }[];
+    const fh = models.find((m) => m.name === "FH")!;
+
+    const y2015 = (await request(app).get(`/api/parts?modelId=${fh.id}&year=2015`)).body as { sku: string }[];
+    const y2008 = (await request(app).get(`/api/parts?modelId=${fh.id}&year=2008`)).body as { sku: string }[];
+    expect(y2015.map((p) => p.sku)).toContain("BRK-VF-001");          // колодки с 2012
+    expect(y2008.map((p) => p.sku)).not.toContain("BRK-VF-001");
+    expect(y2008.map((p) => p.sku)).toContain("FLT-VF-001");          // фильтр с 2005
+  });
+
+  it("поиск по тексту находит по OEM-номеру", async () => {
+    const r = await request(app).get("/api/parts?q=21707132");
+    expect(r.body.map((p: { sku: string }) => p.sku)).toEqual(["FLT-VF-001"]);
+  });
+
+  it("VIN: расшифровка марки и списка моделей; ошибка формата - 400", async () => {
+    const ok = await request(app).get("/api/vin/YV2RT40A1BB123456");
+    expect(ok.status).toBe(200);
+    expect(ok.body.make).toBe("Volvo");
+    expect(ok.body.modelYear).toBe(2011);
+    expect(ok.body.models.map((m: { name: string }) => m.name)).toContain("FH");
+
+    const bad = await request(app).get("/api/vin/YV2RT40A1BB12345O");
+    expect(bad.status).toBe(400);
+  });
+
+  it("заказ списывает остаток и пишет журнал движения", async () => {
+    const id = await partId("BRK-VF-001");
+    const before = await qty("BRK-VF-001");
+    const r = await request(app).post("/api/orders").send({
+      customer: { name: "ООО Трак", phone: "+79001112233" },
+      items: [{ partId: id, qty: 2 }],
+      vin: "YV2RT40A1BB123456",
+    });
+    expect(r.status).toBe(201);
+    expect(r.body.total).toBe(19600);
+    expect(await qty("BRK-VF-001")).toBe(before - 2);
+    const mv = await pool.query("SELECT delta FROM stock_movement WHERE order_id = $1", [r.body.id]);
+    expect(mv.rows).toEqual([{ delta: -2 }]);
+  });
+
+  it("заказ - всё или ничего: при нехватке одной позиции другие не списываются", async () => {
+    const a = await partId("FLT-VF-001");
+    const b = await partId("ENG-MB-004"); // на складе 1
+    const before = await qty("FLT-VF-001");
+    const orders = (await pool.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM orders")).rows[0].n;
+    const r = await request(app).post("/api/orders").send({
+      customer: { name: "ИП Петров", phone: "+79004445566" },
+      items: [{ partId: a, qty: 1 }, { partId: b, qty: 2 }],
+    });
+    expect(r.status).toBe(409);
+    expect(r.body.errors[0]).toContain("недостаточно ENG-MB-004");
+    expect(await qty("FLT-VF-001")).toBe(before);
+    expect((await pool.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM orders")).rows[0].n).toBe(orders);
+  });
+
+  it("две параллельные покупки последней единицы: успешна только одна", async () => {
+    const id = await partId("ENG-MB-004");
+    const order = (phone: string) => request(app).post("/api/orders").send({
+      customer: { name: "Гонка", phone }, items: [{ partId: id, qty: 1 }],
+    });
+    const [r1, r2] = await Promise.all([order("+79000000001"), order("+79000000002")]);
+    expect([r1.status, r2.status].sort()).toEqual([201, 409]);
+    expect(await qty("ENG-MB-004")).toBe(0);
+  });
+
+  it("отмена заказа до отгрузки возвращает товар; запрещённый переход - 400", async () => {
+    const id = await partId("SUS-VF-001");
+    const before = await qty("SUS-VF-001");
+    const o = await request(app).post("/api/orders").send({
+      customer: { name: "Иван", phone: "+79007778899" }, items: [{ partId: id, qty: 3 }],
+    });
+    const auth = { "x-admin-token": TOKEN };
+    expect((await request(app).patch(`/api/admin/orders/${o.body.id}`).set(auth).send({ status: "shipped" })).status).toBe(400);
+    expect((await request(app).patch(`/api/admin/orders/${o.body.id}`).set(auth).send({ status: "cancelled" })).status).toBe(200);
+    expect(await qty("SUS-VF-001")).toBe(before);
+  });
+
+  it("администрирование без токена запрещено", async () => {
+    expect((await request(app).get("/api/admin/orders")).status).toBe(401);
+    expect((await request(app).get("/api/admin/orders").set("x-admin-token", "wrong")).status).toBe(401);
+  });
+
+  it("импорт прайс-листа: корректные строки в каталог, отклонённые - в import_rejected", async () => {
+    const csv = readFileSync(new URL("../../../exchange/price_list.csv", import.meta.url), "utf8");
+    const r = await request(app).post("/api/admin/import?name=price_list.csv")
+      .set("x-admin-token", TOKEN).set("content-type", "text/csv").send(csv);
+    expect(r.body).toEqual({ accepted: 6, created: 5, rejected: 8 });
+    expect(await qty("FLT-VF-001")).toBe(72);
+    const rej = await pool.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM import_rejected");
+    expect(rej.rows[0].n).toBe(8);
+  });
+
+  it("отчёт содержит все разделы", async () => {
+    const r = await request(app).get("/api/admin/reports").set("x-admin-token", TOKEN);
+    expect(Object.keys(r.body).sort()).toEqual(["byCategory", "byDay", "lowStock", "rejected", "top"]);
+    expect(r.body.lowStock.map((x: { sku: string }) => x.sku)).toContain("ENG-MB-004");
+  });
+});
