@@ -1,0 +1,130 @@
+// Тонкая обёртка над fetch: все запросы к серверу проходят здесь.
+
+export interface Part {
+  id: number;
+  sku: string;
+  name: string;
+  category: string;
+  categoryId: number;
+  brand: string;
+  oemNumber: string | null;
+  price: number;
+  qty: number;
+  minQty: number;
+  isActive: boolean;
+  fits: string[];
+}
+
+export interface Ref {
+  id: number;
+  name: string;
+}
+
+export type OrderStatus = "new" | "confirmed" | "shipped" | "completed" | "cancelled";
+
+export const STATUS_TITLES: Record<OrderStatus, string> = {
+  new: "Новый",
+  confirmed: "Подтверждён",
+  shipped: "Отгружен",
+  completed: "Выполнен",
+  cancelled: "Отменён",
+};
+
+export interface OrderSummary {
+  id: number;
+  status: OrderStatus;
+  vin: string | null;
+  createdAt: string;
+  customer: string;
+  phone: string;
+  total: number;
+  units: number;
+  next: OrderStatus[];
+}
+
+export interface VinInfo {
+  vin: string;
+  errors: string[];
+  warnings: string[];
+  wmi?: string;
+  make?: string | null;
+  makeId?: number | null;
+  modelYear?: number | null;
+  models?: { id: number; name: string }[];
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, public errors: string[], public body?: unknown) {
+    super(errors.join("; "));
+  }
+}
+
+const TOKEN_KEY = "adminToken";
+
+export function getToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setToken(token: string) {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    /* хранилище недоступно - токен живёт до перезагрузки */
+  }
+}
+
+async function request<T>(method: string, url: string, body?: unknown, raw = false): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (url.startsWith("/api/admin")) headers["x-admin-token"] = getToken();
+  if (body !== undefined) headers["content-type"] = raw ? "text/csv" : "application/json";
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: body === undefined ? undefined : raw ? String(body) : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.errors ?? [`ошибка ${res.status}`], data);
+  return data as T;
+}
+
+const qs = (params: Record<string, string | number | boolean | undefined>) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "" && v !== false) p.set(k, String(v === true ? 1 : v));
+  return p.toString();
+};
+
+export const api = {
+  makes: () => request<Ref[]>("GET", "/api/makes"),
+  models: (makeId?: number) => request<(Ref & { makeId: number })[]>("GET", `/api/models?${qs({ makeId })}`),
+  categories: () => request<Ref[]>("GET", "/api/categories"),
+  parts: (f: { q?: string; categoryId?: number; makeId?: number; modelId?: number; year?: number; inStock?: boolean }) =>
+    request<Part[]>("GET", `/api/parts?${qs(f)}`),
+  vin: (vin: string) => request<VinInfo>("GET", `/api/vin/${encodeURIComponent(vin)}`),
+  placeOrder: (body: { customer: { name: string; phone: string; email?: string }; items: { partId: number; qty: number }[]; vin?: string }) =>
+    request<{ id: number; total: number }>("POST", "/api/orders", body),
+  order: (id: number) => request<{ id: number; status: OrderStatus; items: { sku: string; name: string; qty: number; price: number }[] }>("GET", `/api/orders/${id}`),
+
+  adminOrders: (status?: OrderStatus) => request<OrderSummary[]>("GET", `/api/admin/orders?${qs({ status })}`),
+  setStatus: (id: number, status: OrderStatus) => request("PATCH", `/api/admin/orders/${id}`, { status }),
+  adminParts: (q?: string) => request<Part[]>("GET", `/api/admin/parts?${qs({ q })}`),
+  updatePart: (id: number, patch: { price?: number; isActive?: boolean; minQty?: number }) =>
+    request<Part>("PATCH", `/api/admin/parts/${id}`, patch),
+  adjustStock: (id: number, delta: number, reason: "receipt" | "adjust") =>
+    request<{ qty: number }>("POST", `/api/admin/parts/${id}/stock`, { delta, reason }),
+  importPrices: (name: string, csv: string) =>
+    request<{ accepted: number; created: number; rejected: number }>("POST", `/api/admin/import?${qs({ name })}`, csv, true),
+  reports: () => request<{
+    byCategory: { category: string; orders: number; units: number; revenue: number }[];
+    lowStock: { sku: string; name: string; qty: number; min_qty: number }[];
+    byDay: { day: string; orders: number; revenue: number }[];
+    top: { sku: string; name: string; units: number; revenue: number }[];
+    rejected: { id: number; sourceFile: string; lineNo: number; raw: string; reason: string }[];
+  }>("GET", "/api/admin/reports"),
+};
+
+export const rub = (n: number) =>
+  new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 2 }).format(n);
