@@ -1,0 +1,68 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-autoparts}
+      POSTGRES_USER: ${DB_USER:-autoparts}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?задайте DB_PASSWORD в файле .env}
+    ports:
+      - "${DB_PORT_HOST:-5432}:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      # Скрипты выполняются один раз - при создании пустого тома
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+      - ./db/test_db.sql:/docker-entrypoint-initdb.d/03_test_db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-autoparts}
+      DB_USER: ${DB_USER:-autoparts}
+      DB_PASSWORD: ${DB_PASSWORD}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?задайте ADMIN_TOKEN в файле .env}
+      APPLY_SCHEMA: "1"
+      PORT: 3000
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./exchange:/srv/exchange
+
+  web:
+    build:
+      context: ./web
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - api
+
+  # Тесты в контейнере: отдельная база autoparts_test, рабочие данные не затрагиваются
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: build
+    environment:
+      DB_HOST: db
+      DB_NAME: autoparts_test
+      DB_USER: ${DB_USER:-autoparts}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_DIR: /srv/db
+    command: ["npx", "vitest", "run"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pg-data:
