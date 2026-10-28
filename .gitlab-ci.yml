@@ -1,0 +1,68 @@
+stages:
+  - lint
+  - test
+  - build
+
+default:
+  image: node:22-slim
+
+variables:
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+
+cache:
+  key:
+    files: [server/package-lock.json, web/package-lock.json]
+  paths: [.npm]
+
+lint:
+  stage: lint
+  script:
+    - npm ci --prefix server
+    - npm ci --prefix web
+    - npm --prefix server run lint
+    - npm --prefix server run typecheck
+    - npm --prefix web run lint
+    - npm --prefix web run typecheck
+
+unit-tests:
+  stage: test
+  script:
+    - npm ci --prefix web
+    - npm --prefix web test
+    - npm ci --prefix server
+    - cd server && npx vitest run tests/unit --reporter=default --reporter=junit --outputFile=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: server/report.xml
+
+# Интеграционные тесты на настоящей PostgreSQL: GitLab поднимает базу как сервис
+integration-tests:
+  stage: test
+  services:
+    - name: postgres:16-alpine
+      alias: db
+  variables:
+    POSTGRES_DB: autoparts_test
+    POSTGRES_USER: autoparts
+    POSTGRES_PASSWORD: ci_password_2026
+    DB_HOST: db
+    DB_NAME: autoparts_test
+    DB_USER: autoparts
+    DB_PASSWORD: ci_password_2026
+  script:
+    - npm ci --prefix server
+    - cd server && npx vitest run tests/integration --reporter=default --reporter=junit --outputFile=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: server/report.xml
+
+build-web:
+  stage: build
+  script:
+    - npm ci --prefix web
+    - npm --prefix web run build
+  artifacts:
+    paths: [web/dist]
+    expire_in: 1 week
