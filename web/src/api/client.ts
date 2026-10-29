@@ -126,5 +126,17 @@ export const api = {
   }>("GET", "/api/admin/reports"),
 };
 
+/** Скачивает сводку остатков: заголовок с токеном не передать обычной ссылкой, поэтому через fetch. */
+export async function downloadSummary(): Promise<void> {
+  const res = await fetch("/api/admin/export", { headers: { "x-admin-token": getToken() } });
+  if (!res.ok) throw new ApiError(res.status, [`ошибка ${res.status}`]);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "svodka_ostatkov.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export const rub = (n: number) =>
   new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 2 }).format(n);

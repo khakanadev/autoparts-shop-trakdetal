@@ -46,6 +46,14 @@ services:
     depends_on:
       - api
 
+  # HTTP-сервис поставщика для демонстрации загрузки прайс-листа по сети:
+  # отдаёт файлы папки exchange по адресу http://supplier/
+  supplier:
+    profiles: ["supplier"]
+    image: nginx:1.27-alpine
+    volumes:
+      - ./exchange:/usr/share/nginx/html:ro
+
   # Тесты в контейнере: отдельная база autoparts_test, рабочие данные не затрагиваются
   test:
     profiles: ["test"]
