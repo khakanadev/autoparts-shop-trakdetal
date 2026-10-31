@@ -7,4 +7,6 @@ coverage/
 *.dump
 *.backup
 report.xml
+# выгрузки - производные данные, образцы входных файлов лежат в репозитории
+exchange/svodka_ostatkov.csv
 docs/

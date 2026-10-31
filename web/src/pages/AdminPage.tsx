@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import styled from "styled-components";
 import {
-  ApiError, STATUS_TITLES, api, getToken, rub, setToken, type OrderStatus, type OrderSummary, type Part,
+  ApiError, STATUS_TITLES, api, downloadSummary, getToken, rub, setToken, type OrderStatus, type OrderSummary, type Part,
 } from "../api/client";
 import { stockBadge } from "../components/PartCard";
 import {
@@ -238,6 +238,11 @@ function ReportsTab() {
   const totalRevenue = data.byCategory.reduce((s, r) => s + Number(r.revenue), 0);
   return (
     <>
+      <Row style={{ justifyContent: "flex-end" }}>
+        <Button $variant="ghost" onClick={() => downloadSummary().catch((e) => setErrors(errorsOf(e)))}>
+          Выгрузить сводку остатков (CSV)
+        </Button>
+      </Row>
       <Two>
         <div>
           <h2>Продажи по категориям</h2>

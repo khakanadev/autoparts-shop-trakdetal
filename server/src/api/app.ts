@@ -5,6 +5,8 @@ import { STATUS_TITLES, allowedTransitions, type OrderStatus } from "../domain/o
 import { decodeVin, validateVin } from "../domain/vin.js";
 import * as catalog from "../repository/catalog.js";
 import * as reports from "../repository/reports.js";
+import { toSummaryCsv } from "../domain/summary.js";
+import { PgPriceStore } from "../repository/priceStore.js";
 import { importPriceList } from "../service/importPrices.js";
 import { DomainError, adjustStock, changeStatus, getOrder, listOrders, placeOrder } from "../service/orders.js";
 import { log } from "../log.js";
@@ -128,9 +130,16 @@ export function createApp(pool: Pool, adminToken: string) {
 
   app.post("/api/admin/import", requireAdmin, express.text({ type: "*/*", limit: "5mb" }), wrap(async (req, res) => {
     const name = String(req.query.name ?? "upload.csv");
-    const result = await importPriceList(pool, name, String(req.body ?? ""));
+    const result = await importPriceList(new PgPriceStore(pool), name, String(req.body ?? ""));
     log.info(`импорт ${name}: принято ${result.accepted}, новых ${result.created}, отклонено ${result.rejected}`);
     res.json(result);
+  }));
+
+  // Выгрузка сводки остатков для учётной системы (тот же формат, что у команды export)
+  app.get("/api/admin/export", requireAdmin, wrap(async (_req, res) => {
+    res.type("text/csv; charset=utf-8")
+      .attachment("svodka_ostatkov.csv")
+      .send(toSummaryCsv(await reports.stockSummary(pool)));
   }));
 
   app.get("/api/admin/reports", requireAdmin, wrap(async (_req, res) => {

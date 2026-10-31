@@ -140,6 +140,26 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
     expect(rej.rows[0].n).toBe(8);
   });
 
+  it("повторный импорт того же файла не создаёт дублей", async () => {
+    const csv = readFileSync(new URL("../../../exchange/price_list.csv", import.meta.url), "utf8");
+    const parts = async () => (await pool.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM part")).rows[0].n;
+    const before = await parts();
+    const r = await request(app).post("/api/admin/import?name=price_list.csv")
+      .set("x-admin-token", TOKEN).set("content-type", "text/csv").send(csv);
+    expect(r.body).toEqual({ accepted: 6, created: 0, rejected: 8 });
+    expect(await parts()).toBe(before);
+  });
+
+  it("выгрузка сводки: CSV с заголовком, позиции без продаж - с нулём (LEFT JOIN)", async () => {
+    const r = await request(app).get("/api/admin/export").set("x-admin-token", TOKEN);
+    expect(r.status).toBe(200);
+    expect(r.headers["content-type"]).toContain("text/csv");
+    const lines = r.text.trim().split("\n");
+    expect(lines[0]).toBe("Артикул;Наименование;Категория;Остаток;Минимум;Продано;К закупке");
+    expect(lines).toContain("FLT-DF-007;Фильтр масляный;Фильтры;25;2;0;0");
+    expect(lines).toHaveLength(1 + 35);
+  });
+
   it("отчёт содержит все разделы", async () => {
     const r = await request(app).get("/api/admin/reports").set("x-admin-token", TOKEN);
     expect(Object.keys(r.body).sort()).toEqual(["byCategory", "byDay", "lowStock", "rejected", "top"]);

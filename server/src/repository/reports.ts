@@ -1,4 +1,5 @@
 // Запросы для отчётов: группировка, соединение, фильтр по времени (методичка 4, задание).
+import type { SummaryRow } from "../domain/summary.js";
 import type { Db } from "./catalog.js";
 
 export async function salesByCategory(db: Db) {
@@ -37,6 +38,25 @@ export async function rejectedImports(db: Db, limit = 50) {
     `SELECT id, source_file AS "sourceFile", line_no AS "lineNo", raw, reason, created_at AS "createdAt"
      FROM import_rejected ORDER BY id DESC LIMIT $1`,
     [limit],
+  );
+  return r.rows;
+}
+
+/** LEFT JOIN: позиция без продаж тоже попадает в сводку - с нулём. */
+export async function stockSummary(db: Db): Promise<SummaryRow[]> {
+  const r = await db.query<SummaryRow>(
+    `SELECT p.sku, p.name, c.name AS category, s.qty, s.min_qty AS "minQty", COALESCE(sold.units, 0)::int AS sold
+     FROM part p
+     JOIN category c ON c.id = p.category_id
+     JOIN stock s ON s.part_id = p.id
+     LEFT JOIN (
+       SELECT oi.part_id, SUM(oi.qty) AS units
+       FROM order_item oi JOIN orders o ON o.id = oi.order_id
+       WHERE o.status IN ('shipped', 'completed')
+       GROUP BY oi.part_id
+     ) sold ON sold.part_id = p.id
+     WHERE p.is_active
+     ORDER BY p.sku`,
   );
   return r.rows;
 }

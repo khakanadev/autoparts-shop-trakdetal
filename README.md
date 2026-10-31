@@ -10,12 +10,12 @@
 
 | Слой | Что в проекте | Где в коде |
 |---|---|---|
-| Вход | запросы покупателя (поиск, VIN, заказ), прайс-лист поставщика CSV | `server/src/api/app.ts`, `exchange/price_list.csv` |
+| Вход | запросы покупателя (поиск, VIN, заказ), прайс-лист поставщика CSV (файл или HTTP) | `server/src/api/app.ts`, `server/src/supplierClient.ts`, `exchange/price_list.csv` |
 | Проверка | формат и контрольная цифра VIN, данные заказа, строки прайс-листа | `server/src/domain/*.ts` (чистые функции) |
 | Расчёт и правила | подбор по применимости, сумма заказа, переходы статусов, списание «всё или ничего» | `domain/order.ts`, `service/orders.ts` |
 | Хранение | PostgreSQL 16: каталог, применимость, остатки, заказы, журнал движения, отклонённые строки | `db/init.sql`, `db/seed.sql` |
-| Отчёт | продажи по категориям, остаток ниже минимума, популярные позиции, отклонённые строки | `repository/reports.ts`, вкладка «Отчёты» |
-| Тесты | 69 юнит-тестов ядра, 11 интеграционных на реальной базе, 7 тестов фронтенда | `server/tests`, `web/src/*.test.ts` |
+| Отчёт | продажи по категориям, остаток ниже минимума, популярные позиции, отклонённые строки; выгрузка сводки остатков в CSV | `repository/reports.ts`, `domain/summary.ts`, вкладка «Отчёты» |
+| Тесты | 99 тестов сервера на трёх уровнях (ядро, адаптеры, реальная база) и 7 тестов фронтенда | `server/tests`, `web/src/*.test.ts` |
 
 ## Что нужно установить
 
@@ -37,6 +37,11 @@ docker compose up --build -d  # первый запуск несколько м�
 docker compose run --rm --no-deps api node dist/cli.js import /srv/exchange/price_list.csv   # 6 принято, 8 отклонено
 docker compose run --rm --no-deps api node dist/cli.js simulate --count 40 --seed 42         # заказы покупателей
 docker compose run --rm --no-deps api node dist/cli.js report                                # отчёт в консоль
+docker compose run --rm --no-deps api node dist/cli.js export /srv/exchange/svodka_ostatkov.csv  # выгрузка сводки
+
+# загрузка прайс-листа по сети с HTTP-сервиса поставщика (заглушка на nginx)
+docker compose --profile supplier up -d supplier
+docker compose run --rm --no-deps api node dist/cli.js import --url http://supplier/price_list.csv
 ```
 
 Остановка: `docker compose down` (данные сохраняются), `docker compose down -v` (база удаляется).
@@ -44,7 +49,7 @@ docker compose run --rm --no-deps api node dist/cli.js report                   
 ## Тесты и линтер
 
 ```bash
-docker compose --profile test run --rm test     # все 80 тестов сервера, включая работу с PostgreSQL
+docker compose --profile test run --rm test     # все 99 тестов сервера, включая работу с PostgreSQL
 npm --prefix server ci && npm --prefix server run test:unit   # без Docker, только ядро
 npm --prefix web ci && npm --prefix web test
 npm --prefix server run lint && npm --prefix web run lint
@@ -55,6 +60,29 @@ npm --prefix server run lint && npm --prefix web run lint
 
 В GitLab те же проверки выполняет `.gitlab-ci.yml`: этапы lint → test (юнит и интеграционные с сервисом
 PostgreSQL) → build.
+
+### Уровни тестов
+
+| Уровень | Что проверяет | Чем подменяются внешние части | Файлы |
+|---|---|---|---|
+| 1. Ядро | правила VIN, заказа, прайс-листа, сводки; сервис загрузки | `InMemoryPriceStore`, время — параметр `now` | `tests/unit/vin, order, priceList, summary, importService` |
+| 2. Адаптеры | HTTP API, клиент поставщика | заглушка пула соединений, заглушки `fetch` и `sleep` | `tests/unit/apiAdapter, supplierClient` |
+| 3. Настоящие системы | SQL, транзакции, блокировки | ничем — база `autoparts_test` | `tests/integration/api.test.ts` |
+
+## Библиотеки
+
+| Библиотека | Версия | Зачем | Где подключена |
+|---|---|---|---|
+| express | 4.21.2 | HTTP API | только `src/api/app.ts` |
+| pg | 8.13.1 | драйвер PostgreSQL | `src/db.ts`, `src/repository/*` |
+| react, react-dom | 18.3.1 | интерфейс | `web/src` |
+| react-router-dom | 6.28.0 | маршруты страниц | `web/src/main.tsx` |
+| styled-components | 6.1.13 | стили и тема | `web/src` |
+| vite | 5.4.11 | сборка интерфейса | `web/vite.config.ts` |
+| vitest, supertest | 2.1.8, 7.0.0 | тесты | `tests/` |
+| eslint, typescript-eslint | 9.15.0, 8.15.0 | линтер | `eslint.config.js` |
+
+HTTP-клиент поставщика использует встроенный в Node.js `fetch` (сторонняя библиотека не нужна).
 
 ## Резервное копирование
 
@@ -83,7 +111,11 @@ docs/          диаграммы PlantUML и скриншоты
 .vscode/       задачи и рекомендуемые расширения
 ```
 
-## Формат прайс-листа
+## Обмен с поставщиком
+
+Файлы лежат в `exchange/` (папка подключена к контейнеру `api` как том). Кодировка UTF-8, разделитель `;`, первая строка — заголовок, ключ обмена — артикул.
+
+### Прайс-лист (загрузка)
 
 CSV в UTF-8, разделитель `;`, первая строка — заголовок:
 
@@ -96,6 +128,16 @@ FLT-DF-007;Фильтр масляный;Фильтры;Mann-Filter;1643070;1580
 Строка отклоняется, если артикул не по формату, цена не больше нуля, остаток отрицательный,
 категория, марка или модель не найдены в справочнике, диапазон лет перевёрнут или артикул повторяется.
 Отклонённые строки сохраняются в таблице `import_rejected` с причиной и видны на вкладке «Отчёты».
+Повторная загрузка того же файла не создаёт дублей: товар обновляется по артикулу.
+
+### Сводка остатков (выгрузка)
+
+```
+Артикул;Наименование;Категория;Остаток;Минимум;Продано;К закупке
+BOD-VF-001;Зеркало заднего вида основное;Кузов и кабина;0;2;4;2
+```
+
+«Продано» — по отгруженным и выполненным заказам (позиция без продаж — с нулём), «К закупке» = max(Минимум − Остаток, 0). Файл `exchange/svodka_ostatkov.csv` создаётся заново при каждой выгрузке и не хранится в Git.
 
 ## Таблицы базы
 
@@ -114,3 +156,4 @@ FLT-DF-007;Фильтр масляный;Фильтры;Mann-Filter;1643070;1580
 | GET/PATCH | `/api/admin/parts[/:id]`, POST `/api/admin/parts/:id/stock` | каталог и остатки (токен) |
 | POST | `/api/admin/import?name=` | импорт прайс-листа (токен) |
 | GET | `/api/admin/reports` | отчёты (токен) |
+| GET | `/api/admin/export` | сводка остатков CSV (токен) |

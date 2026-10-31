@@ -1,6 +1,6 @@
 // Команды обслуживания: init, import, report, simulate.
 // Запуск в контейнере: docker compose run --rm api node dist/cli.js <команда>
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { settingsFromEnv } from "./config.js";
 import { applySchema, createPool, waitForDb } from "./db.js";
@@ -9,6 +9,9 @@ import * as reports from "./repository/reports.js";
 import { importPriceList } from "./service/importPrices.js";
 import { DomainError, changeStatus, placeOrder } from "./service/orders.js";
 import { findParts } from "./repository/catalog.js";
+import { PgPriceStore } from "./repository/priceStore.js";
+import { toSummaryCsv } from "./domain/summary.js";
+import { SupplierClient, SupplierError } from "./supplierClient.js";
 
 /** Повторяемый генератор псевдослучайных чисел: один seed - один и тот же набор заказов. */
 export function rng(seed: number): () => number {
@@ -40,9 +43,20 @@ async function main() {
         await applySchema(pool);
         break;
       case "import": {
-        const file = process.argv[3] ?? "../exchange/price_list.csv";
-        const res = await importPriceList(pool, path.basename(file), await readFile(file, "utf8"));
+        // источник - файл из папки обмена или HTTP-сервис поставщика (--url)
+        const url = process.argv.includes("--url") ? arg("url", "") : "";
+        const file = url ? "" : (process.argv[3] ?? "../exchange/price_list.csv");
+        const text = url ? await new SupplierClient(url).priceList() : await readFile(file, "utf8");
+        const name = url ? new URL(url).pathname.split("/").pop() || "supplier.csv" : path.basename(file);
+        const res = await importPriceList(new PgPriceStore(pool), name, text);
         log.info(`принято: ${res.accepted} (новых ${res.created}), отклонено: ${res.rejected}`);
+        break;
+      }
+      case "export": {
+        const file = process.argv[3] ?? "../exchange/svodka_ostatkov.csv";
+        const rows = await reports.stockSummary(pool);
+        await writeFile(file, toSummaryCsv(rows), "utf8");
+        log.info(`выгружено позиций: ${rows.length} в ${file}`);
         break;
       }
       case "simulate": {
@@ -91,7 +105,7 @@ async function main() {
         break;
       }
       default:
-        console.log("команды: init | import [файл] | simulate [--count N --seed S] | report");
+        console.log("команды: init | import [файл | --url адрес] | export [файл] | simulate [--count N --seed S] | report");
         process.exitCode = 1;
     }
   } finally {
@@ -100,6 +114,7 @@ async function main() {
 }
 
 main().catch((err) => {
-  log.error(err.stack ?? String(err));
+  // понятные ошибки проекта - одной строкой, непредвиденные - со стеком для разбора
+  log.error(err instanceof SupplierError ? err.message : (err.stack ?? String(err)));
   process.exit(1);
 });
