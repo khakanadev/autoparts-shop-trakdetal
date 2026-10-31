@@ -49,11 +49,13 @@ docker compose run --rm --no-deps api node dist/cli.js import --url http://suppl
 ## Тесты и линтер
 
 ```bash
-docker compose --profile test run --rm test     # все 99 тестов сервера, включая работу с PostgreSQL
+docker compose --profile test run --rm --build test   # все 99 тестов сервера, включая работу с PostgreSQL
 npm --prefix server ci && npm --prefix server run test:unit   # без Docker, только ядро
 npm --prefix web ci && npm --prefix web test
 npm --prefix server run lint && npm --prefix web run lint
 ```
+
+`--build` обязателен: `run` не пересобирает образ сам, и без ключа тесты пойдут на старом коде.
 
 Интеграционные тесты пересоздают схему, поэтому запускаются только на базе `autoparts_test`
 (она создаётся скриптом `db/test_db.sql`); рабочая база `autoparts` не затрагивается.
