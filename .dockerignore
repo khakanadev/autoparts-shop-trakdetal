@@ -1,6 +1,6 @@
 .env
 .git
-.gitlab
+.github
 .vscode
 **/node_modules
 **/dist

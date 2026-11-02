@@ -6,7 +6,7 @@ coverage/
 .DS_Store
 *.dump
 *.backup
-report.xml
+report*.xml
 # выгрузки - производные данные, образцы входных файлов лежат в репозитории
 exchange/svodka_ostatkov.csv
 docs/

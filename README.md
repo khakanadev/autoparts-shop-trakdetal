@@ -60,8 +60,8 @@ npm --prefix server run lint && npm --prefix web run lint
 Интеграционные тесты пересоздают схему, поэтому запускаются только на базе `autoparts_test`
 (она создаётся скриптом `db/test_db.sql`); рабочая база `autoparts` не затрагивается.
 
-В GitLab те же проверки выполняет `.gitlab-ci.yml`: этапы lint → test (юнит и интеграционные с сервисом
-PostgreSQL) → build.
+На GitHub те же проверки выполняет GitHub Actions (`.github/workflows/ci.yml`) при каждом push в main и в
+pull request: lint → тесты (юнит и интеграционные с сервисом PostgreSQL) → сборка интерфейса.
 
 ### Уровни тестов
 
@@ -109,7 +109,7 @@ server/        API на Node.js + TypeScript + Express
 web/           SPA на React 18 + TypeScript + Vite + styled-components, отдаётся nginx
 exchange/      файлы обмена: прайс-лист поставщика
 docs/          диаграммы PlantUML и скриншоты
-.gitlab/       шаблоны merge request и задачи
+.github/       CI (workflows/ci.yml), шаблоны pull request и задачи
 .vscode/       задачи и рекомендуемые расширения
 ```
 
