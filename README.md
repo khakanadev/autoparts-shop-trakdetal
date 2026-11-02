@@ -108,7 +108,6 @@ server/        API на Node.js + TypeScript + Express
   tests/           unit/ и integration/
 web/           SPA на React 18 + TypeScript + Vite + styled-components, отдаётся nginx
 exchange/      файлы обмена: прайс-лист поставщика
-docs/          диаграммы PlantUML и скриншоты
 .github/       CI (workflows/ci.yml), шаблоны pull request и задачи
 .vscode/       задачи и рекомендуемые расширения
 ```
@@ -145,7 +144,7 @@ BOD-VF-001;Зеркало заднего вида основное;Кузов и
 
 `make`, `wmi`, `model`, `category` — справочники; `part`, `fitment`, `stock` — каталог, применимость
 и остаток; `customer`, `orders`, `order_item` — заказы; `stock_movement` — журнал движения товара;
-`import_rejected` — отклонённые строки. ER-диаграмма: `docs/diagrams/09_er.png`.
+`import_rejected` — отклонённые строки.
 
 ## API
 
