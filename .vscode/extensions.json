@@ -4,7 +4,8 @@
     "dbaeumer.vscode-eslint",
     "styled-components.vscode-styled-components",
     "ckolkman.vscode-postgres",
-    "gitlab.gitlab-workflow",
+    "github.vscode-pull-request-github",
+    "github.vscode-github-actions",
     "jebbs.plantuml",
     "vitest.explorer"
   ]
