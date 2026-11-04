@@ -101,11 +101,32 @@ CREATE TABLE IF NOT EXISTS import_rejected (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Синхронизация с 1С. sync_hash - хеш карточки товара на момент последнего согласования с 1С:
+-- если текущая карточка даёт другой хеш, товар изменён на сайте и ждёт отправки в 1С.
+ALTER TABLE part ADD COLUMN IF NOT EXISTS sync_hash TEXT;
+
+-- Состояние обмена: когда 1С последний раз выходила на связь и какие ошибки вернул последний обмен
+CREATE TABLE IF NOT EXISTS onec_state (
+    id           SMALLINT PRIMARY KEY CHECK (id = 1),
+    last_seen_at TIMESTAMPTZ,
+    last_errors  JSONB NOT NULL DEFAULT '[]'
+);
+
+-- Журнал обмена с 1С: что и в какую сторону передано
+CREATE TABLE IF NOT EXISTS onec_log (
+    id         BIGSERIAL PRIMARY KEY,
+    sku        TEXT NOT NULL,
+    direction  TEXT NOT NULL CHECK (direction IN ('from1c', 'to1c')),
+    action     TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE INDEX IF NOT EXISTS ix_part_category ON part (category_id) WHERE is_active;
 CREATE INDEX IF NOT EXISTS ix_part_name ON part (lower(name));
 CREATE INDEX IF NOT EXISTS ix_fitment_model ON fitment (model_id);
 CREATE INDEX IF NOT EXISTS ix_orders_status ON orders (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_movement_part ON stock_movement (part_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_onec_log_time ON onec_log (created_at DESC);
 
 -- Отчёт: продажи по категориям (только выполненные и отгруженные заказы)
 CREATE OR REPLACE VIEW v_sales_by_category AS
