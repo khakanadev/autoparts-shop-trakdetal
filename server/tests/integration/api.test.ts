@@ -165,4 +165,142 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
     expect(Object.keys(r.body).sort()).toEqual(["byCategory", "byDay", "lowStock", "rejected", "top"]);
     expect(r.body.lowStock.map((x: { sku: string }) => x.sku)).toContain("ENG-MB-004");
   });
+
+  // --- Обмен с 1С. Тест играет роль обработки 1С: держит «справочник номенклатуры» в Map,
+  // записывает в него присланные сайтом изменения и подтверждает их, как это делает 1С.
+  describe("синхронизация с 1С", () => {
+    type Item = Record<string, unknown>;
+    const nom = new Map<string, Item>();
+    const sync = async (items = [...nom.values()]) => {
+      const r = await request(app).post("/api/1c/sync").set("x-admin-token", TOKEN).send({ Товары: items });
+      expect(r.status).toBe(200);
+      return r.body as { Создано: number; Обновлено: number; Скрыто: number; Конфликтов: number;
+        Ошибки: { Артикул: string; Причина: string }[]; Изменения: Item[] };
+    };
+    /** «1С» записывает изменения сайта к себе и подтверждает их */
+    const take = async (changes: Item[]) => {
+      for (const ch of changes) {
+        const { Артикул, Наименование, Категория, Производитель, Цена, Описание, ПометкаУдаления } = ch;
+        nom.set(String(Артикул), { Артикул, Наименование, Категория, Производитель, Цена, Описание, ПометкаУдаления });
+      }
+      const r = await request(app).post("/api/1c/ack").set("x-admin-token", TOKEN)
+        .send({ Товары: changes.map((ch) => ({ Артикул: ch.Артикул, Хеш: ch.Хеш })) });
+      return r.body.Подтверждено as number;
+    };
+    const part = async (sku: string) => (await pool.query<{ id: number; name: string; price: number; active: boolean }>(
+      "SELECT id, name, price, is_active AS active FROM part WHERE sku = $1", [sku])).rows[0];
+
+    it("без токена обмен запрещён", async () => {
+      expect((await request(app).post("/api/1c/sync").send({ Товары: [] })).status).toBe(401);
+    });
+
+    it("первый обмен: весь каталог сайта уходит в 1С, после подтверждения отправлять нечего", async () => {
+      const first = await sync();
+      expect(first.Изменения).toHaveLength(35);
+      const brk = first.Изменения.find((x) => x.Артикул === "BRK-VF-001")!;
+      expect(brk).toMatchObject({ Наименование: "Колодки тормозные дисковые передние Textar (Volvo)", Марка: "Volvo" });
+      expect(brk.Описание).toMatch(/^Применимость: Volvo FH 2012-.*OEM: 85126133$/);
+      expect(await take(first.Изменения)).toBe(35);
+
+      const again = await sync();
+      expect(again).toMatchObject({ Создано: 0, Обновлено: 0, Скрыто: 0, Конфликтов: 0, Ошибки: [], Изменения: [] });
+      const st = await request(app).get("/api/admin/1c").set("x-admin-token", TOKEN);
+      expect(st.body).toMatchObject({ online: true, pending: [] });
+    });
+
+    it("правка в 1С применяется на сайте, остаток при этом не меняется", async () => {
+      const before = await qty("FLT-VF-001");
+      const item = nom.get("FLT-VF-001")!;
+      nom.set("FLT-VF-001", { ...item, Цена: 1777, Наименование: "Фильтр масляный усиленный Mann-Filter (Volvo)" });
+      const r = await sync();
+      expect(r).toMatchObject({ Обновлено: 1, Конфликтов: 0, Изменения: [] });
+      expect(await part("FLT-VF-001")).toMatchObject({ name: "Фильтр масляный усиленный", price: 1777 });
+      expect(await qty("FLT-VF-001")).toBe(before);
+    });
+
+    it("новый товар из 1С: создаётся с нулевым остатком, новая группа становится категорией", async () => {
+      nom.set("TST-1C-001", {
+        Артикул: "TST-1C-001", Наименование: "Брызговик задний Norma (Volvo)", Категория: "Кузовные мелочи",
+        Производитель: "Norma", Цена: 1500, Описание: "Применимость: Volvo FH 2015-. OEM: X-100", ПометкаУдаления: false,
+      });
+      const r = await sync();
+      expect(r).toMatchObject({ Создано: 1, Ошибки: [], Изменения: [] });
+      expect(await part("TST-1C-001")).toMatchObject({ name: "Брызговик задний", price: 1500, active: true });
+      expect(await qty("TST-1C-001")).toBe(0);
+      const fit = await pool.query("SELECT year_from FROM fitment WHERE part_id = $1", [(await part("TST-1C-001")).id]);
+      expect(fit.rows).toEqual([{ year_from: 2015 }]);
+    });
+
+    it("правка в админке уходит в 1С при следующем обмене", async () => {
+      const { id } = await part("ENG-VF-001");
+      const put = await request(app).put(`/api/admin/parts/${id}`).set("x-admin-token", TOKEN).send({
+        name: "Ремень поликлиновой привода генератора", category: "Двигатель", brand: "Gates",
+        oem: "20531889", price: 3333, fits: "Volvo FH 2008-",
+      });
+      expect(put.status).toBe(200);
+      const r = await sync();
+      expect(r.Конфликтов).toBe(0);
+      expect(r.Изменения.map((x) => x.Артикул)).toEqual(["ENG-VF-001"]);
+      expect(r.Изменения[0]).toMatchObject({ Цена: 3333, Описание: "Применимость: Volvo FH 2008-. OEM: 20531889" });
+      expect(await take(r.Изменения)).toBe(1);
+      expect((await sync()).Изменения).toEqual([]);
+    });
+
+    it("правка с двух сторон одновременно: побеждает сайт", async () => {
+      await pool.query("UPDATE part SET price = 111 WHERE sku = 'ENG-SC-002'");
+      nom.set("ENG-SC-002", { ...nom.get("ENG-SC-002")!, Цена: 222 });
+      const r = await sync();
+      expect(r.Конфликтов).toBe(1);
+      expect((await part("ENG-SC-002")).price).toBe(111);
+      expect(r.Изменения).toEqual([expect.objectContaining({ Артикул: "ENG-SC-002", Цена: 111 })]);
+      await take(r.Изменения);
+      expect(await sync()).toMatchObject({ Конфликтов: 0, Изменения: [] });
+    });
+
+    it("пометка удаления в 1С снимает с продажи, снятие в админке ставит пометку в 1С", async () => {
+      nom.set("BOD-VF-001", { ...nom.get("BOD-VF-001")!, ПометкаУдаления: true });
+      expect((await sync()).Обновлено).toBe(1);
+      expect((await part("BOD-VF-001")).active).toBe(false);
+
+      const { id } = await part("BOD-SC-002");
+      await request(app).patch(`/api/admin/parts/${id}`).set("x-admin-token", TOKEN).send({ isActive: false });
+      const r = await sync();
+      expect(r.Изменения).toEqual([expect.objectContaining({ Артикул: "BOD-SC-002", ПометкаУдаления: true })]);
+      await take(r.Изменения);
+    });
+
+    it("ошибочные товары из 1С отклоняются с причиной, остальные принимаются", async () => {
+      const bad = [
+        { Наименование: "Без артикула", Категория: "Фильтры", Производитель: "X", Цена: 10 },
+        { Артикул: "TST-1C-002", Наименование: "Деталь Bosch", Категория: "Фильтры", Производитель: "Bosch", Цена: 10, Описание: "Применимость: Volvo FX" },
+        { Артикул: "TST-1C-003", Наименование: "Деталь без цены", Категория: "Фильтры", Производитель: "Bosch", Цена: 0 },
+      ];
+      const r = await sync([...nom.values(), ...bad]);
+      expect(r.Создано).toBe(0);
+      expect(r.Ошибки.map((e) => e.Причина).join(" | ")).toMatch(/не заполнен артикул.*нет модели "FX".*больше нуля/);
+      expect(await part("TST-1C-002")).toBeUndefined();
+    });
+
+    it("товар, удалённый в 1С окончательно, снимается с продажи", async () => {
+      nom.delete("TST-1C-001");
+      const r = await sync();
+      expect(r.Скрыто).toBe(1);
+      expect((await part("TST-1C-001")).active).toBe(false);
+    });
+
+    it("админка: новый товар проверяется, уходит в 1С; повтор артикула - 409", async () => {
+      const body = { sku: "tst-adm-001", name: "Датчик давления масла", category: "Двигатель", brand: "Bosch",
+        price: 2500, fits: "MAN TGX 2010-|MAN TGS", qty: 7, minQty: 2 };
+      const ok = await request(app).post("/api/admin/parts").set("x-admin-token", TOKEN).send(body);
+      expect(ok.status).toBe(201);
+      expect(ok.body).toMatchObject({ sku: "TST-ADM-001", qty: 7, minQty: 2 });
+      expect((await request(app).post("/api/admin/parts").set("x-admin-token", TOKEN).send(body)).status).toBe(409);
+      const bad = await request(app).post("/api/admin/parts").set("x-admin-token", TOKEN).send({ ...body, sku: "x", price: -1 });
+      expect(bad.status).toBe(400);
+
+      const r = await sync();
+      expect(r.Изменения).toEqual([expect.objectContaining({
+        Артикул: "TST-ADM-001", Наименование: "Датчик давления масла Bosch (MAN)", Остаток: 7, Марка: "MAN" })]);
+    });
+  });
 });

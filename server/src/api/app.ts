@@ -8,6 +8,8 @@ import * as reports from "../repository/reports.js";
 import { toSummaryCsv } from "../domain/summary.js";
 import { PgPriceStore } from "../repository/priceStore.js";
 import { importPriceList } from "../service/importPrices.js";
+import { ackFromOneC, oneCStatus, syncFromOneC } from "../service/oneCSync.js";
+import { createPart, editPart } from "../service/parts.js";
 import { DomainError, adjustStock, changeStatus, getOrder, listOrders, placeOrder } from "../service/orders.js";
 import { log } from "../log.js";
 
@@ -25,7 +27,7 @@ const STATUSES = Object.keys(STATUS_TITLES) as OrderStatus[];
 
 export function createApp(pool: Pool, adminToken: string) {
   const app = express();
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "5mb" }));
 
   const requireAdmin = (req: Request, res: Response, next: NextFunction) => {
     if (!adminToken || req.header("x-admin-token") !== adminToken) {
@@ -105,6 +107,18 @@ export function createApp(pool: Pool, adminToken: string) {
     }));
   }));
 
+  app.post("/api/admin/parts", requireAdmin, wrap(async (req, res) => {
+    const id = await createPart(pool, req.body ?? {});
+    log.info(`товар ${id} создан в админке`);
+    res.status(201).json(await catalog.getPart(pool, id));
+  }));
+
+  app.put("/api/admin/parts/:id", requireAdmin, wrap(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!(await editPart(pool, id, req.body ?? {}))) return res.status(404).json({ errors: ["товар не найден"] });
+    res.json(await catalog.getPart(pool, id));
+  }));
+
   app.patch("/api/admin/parts/:id", requireAdmin, wrap(async (req, res) => {
     const { price, isActive, minQty } = req.body ?? {};
     if (price !== undefined && !(typeof price === "number" && price > 0)) {
@@ -141,6 +155,20 @@ export function createApp(pool: Pool, adminToken: string) {
       .attachment("svodka_ostatkov.csv")
       .send(toSummaryCsv(await reports.stockSummary(pool)));
   }));
+
+  app.get("/api/admin/1c", requireAdmin, wrap(async (_req, res) => res.json(await oneCStatus(pool))));
+
+  // --- Обмен с 1С: обработка в 1С вызывает эти адреса по таймеру с тем же токеном администратора ---
+  app.post("/api/1c/sync", requireAdmin, wrap(async (req, res) => {
+    const r = await syncFromOneC(pool, req.body);
+    if (r.Создано || r.Обновлено || r.Скрыто || r.Изменения.length) {
+      log.info(`1С: создано ${r.Создано}, обновлено ${r.Обновлено}, скрыто ${r.Скрыто}, `
+        + `конфликтов ${r.Конфликтов}, к отправке в 1С ${r.Изменения.length}, ошибок ${r.Ошибки.length}`);
+    }
+    res.json(r);
+  }));
+
+  app.post("/api/1c/ack", requireAdmin, wrap(async (req, res) => res.json(await ackFromOneC(pool, req.body))));
 
   app.get("/api/admin/reports", requireAdmin, wrap(async (_req, res) => {
     const [byCategory, low, byDay, top, rejected] = await Promise.all([
