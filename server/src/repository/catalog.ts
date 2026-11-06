@@ -28,6 +28,8 @@ export interface PartRow {
   minQty: number;
   isActive: boolean;
   fits: string[];
+  /** Применимость в формате формы и прайс-листа: "Volvo FH 2012-2020|Scania R" */
+  fitsText: string;
 }
 
 const PART_SELECT = `
@@ -41,7 +43,14 @@ const PART_SELECT = `
                     ELSE ', ' || f2.year_from || '–' || f2.year_to || ' гг.' END
                   ORDER BY mk.name, md.name)
            FROM fitment f2 JOIN model md ON md.id = f2.model_id JOIN make mk ON mk.id = md.make_id
-           WHERE f2.part_id = p.id), '{}') AS fits
+           WHERE f2.part_id = p.id), '{}') AS fits,
+         COALESCE((
+           SELECT string_agg(mk.name || ' ' || md.name || CASE
+                    WHEN f3.year_from IS NULL AND f3.year_to IS NULL THEN ''
+                    ELSE ' ' || COALESCE(f3.year_from::text, '') || '-' || COALESCE(f3.year_to::text, '') END,
+                  '|' ORDER BY mk.name, md.name)
+           FROM fitment f3 JOIN model md ON md.id = f3.model_id JOIN make mk ON mk.id = md.make_id
+           WHERE f3.part_id = p.id), '') AS "fitsText"
   FROM part p
   JOIN category c ON c.id = p.category_id
   JOIN stock s ON s.part_id = p.id`;
