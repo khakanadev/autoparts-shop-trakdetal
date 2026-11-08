@@ -63,7 +63,7 @@ export async function syncFromOneC(pool: Pool, body: unknown, now = new Date()):
       seen.add(sku);
 
       const existing = stored.get(sku);
-      const { card, errors } = validateCard(fromOneC(item, existing?.card.price), dir, now);
+      const { card, errors } = validateCard(fromOneC(item, existing?.card), dir, now);
       if (!card) {
         res.Ошибки.push({ Артикул: sku, Причина: errors.join("; ") });
         continue;

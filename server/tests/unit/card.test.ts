@@ -76,8 +76,15 @@ describe("формат 1С", () => {
   });
 
   it("цена 0 из 1С (цена не установлена) не затирает цену сайта; пометка удаления снимает с продажи", () => {
-    const input = fromOneC({ Артикул: "BRK-VF-001", Наименование: "Колодки", Производитель: "Textar", Цена: 0, ПометкаУдаления: true }, 9800);
+    const input = fromOneC({ Артикул: "BRK-VF-001", Наименование: "Колодки", Производитель: "Textar", Описание: "", Цена: 0, ПометкаУдаления: true }, card);
     expect(input.price).toBe(9800);
     expect(input.active).toBe(false);
+    expect(input.fits).toBe("");          // описание пришло пустым - применимость действительно очищена
+  });
+
+  it("реквизитов Производитель и Описание нет в 1С - остаются данные сайта", () => {
+    const input = fromOneC({ Артикул: "BRK-VF-001", Наименование: oneCName(card), Категория: card.category, Цена: 9800 }, card);
+    expect(input).toMatchObject({ name: card.name, brand: "Textar", oem: "85126133", fits: "Volvo FH 2012-|Volvo FM" });
+    expect(cardHash(validateCard(input, dir, NOW).card!)).toBe(cardHash(card));
   });
 });

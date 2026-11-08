@@ -87,22 +87,25 @@ export function toOneC(c: Card, qty: number): OneCCard {
 }
 
 /**
- * Товар из 1С -> данные карточки для проверки. Цена 0 означает «в 1С цена не установлена»:
- * тогда остаётся цена сайта (knownPrice), чтобы ошибка установки цен в 1С не обнуляла каталог.
+ * Товар из 1С -> данные карточки для проверки. Чего в 1С нет, берётся из карточки сайта (known):
+ *  - Цена 0 - «в 1С цена не установлена», ошибка установки цен в 1С не обнуляет каталог;
+ *  - поля Производитель и Описание 1С не присылает, если в её конфигурации нет таких реквизитов.
  */
-export function fromOneC(item: OneCItem, knownPrice?: number): CardInput {
+export function fromOneC(item: OneCItem, known?: Card): CardInput {
   const str = (v: unknown) => (v === undefined || v === null ? "" : String(v).trim());
-  const brand = str(item.Производитель);
-  const { fits, oem } = parseDescription(str(item.Описание));
+  const brand = item.Производитель === undefined && known ? known.brand : str(item.Производитель);
+  const desc = item.Описание === undefined && known
+    ? { fits: fitsToText(known.fits), oem: known.oem }
+    : parseDescription(str(item.Описание));
   const price = Number(item.Цена);
   return {
     sku: item.Артикул,
     name: siteName(str(item.Наименование), brand),
     category: item.Категория,
     brand,
-    oem,
-    price: Number.isFinite(price) && price > 0 ? price : (knownPrice ?? 0),
-    fits,
+    oem: desc.oem,
+    price: Number.isFinite(price) && price > 0 ? price : (known?.price ?? 0),
+    fits: desc.fits,
     active: item.ПометкаУдаления !== true,
   };
 }
