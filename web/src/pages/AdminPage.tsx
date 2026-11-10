@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import styled from "styled-components";
 import {
-  ApiError, STATUS_TITLES, api, downloadSummary, getToken, rub, setToken, type OrderStatus, type OrderSummary, type Part,
+  ApiError, STATUS_TITLES, api, downloadSummary, getToken, rub, setToken,
+  type OneCStatus, type OrderStatus, type OrderSummary, type Part, type PartForm,
 } from "../api/client";
 import { stockBadge } from "../components/PartCard";
 import {
-  Alert, Badge, Button, Card, Errors, Input, Label, Muted, Page, Row, Select, Table, TableWrap, TextArea,
+  Alert, Badge, Button, Card, Errors, Grid, Input, Label, Muted, Page, Row, Select, Table, TableWrap, TextArea,
 } from "../components/ui";
 
 const Tabs = styled.div`
@@ -113,11 +114,71 @@ function OrdersTab() {
   );
 }
 
+const EMPTY_FORM: PartForm = { sku: "", name: "", category: "", brand: "", oem: "", price: "", fits: "", qty: 0, minQty: 2 };
+
+/** Создание и правка карточки. Артикул - ключ обмена с 1С, поэтому у существующего товара не меняется. */
+function PartEditor({ part, onDone }: { part: Part | null; onDone: (saved: boolean) => void }) {
+  const [form, setForm] = useState<PartForm>(part ? {
+    name: part.name, category: part.category, brand: part.brand, oem: part.oemNumber ?? "",
+    price: part.price, fits: part.fitsText, minQty: part.minQty,
+  } : EMPTY_FORM);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [errors, setErrors] = useState<string[]>([]);
+  useEffect(() => {
+    api.categories().then((c) => setCategories(c.map((x) => x.name))).catch(() => setCategories([]));
+  }, []);
+
+  const set = (k: keyof PartForm) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      if (part) await api.editPart(part.id, form);
+      else await api.createPart(form);
+      onDone(true);
+    } catch (err) {
+      setErrors(errorsOf(err));
+    }
+  };
+
+  return (
+    <Card as="form" onSubmit={save} style={{ marginBottom: 16 }}>
+      <h2 style={{ marginTop: 0 }}>{part ? `Товар ${part.sku}` : "Новый товар"}</h2>
+      <Grid>
+        {!part && <Label>Артикул<Input value={form.sku} onChange={set("sku")} placeholder="BRK-VF-010" required /></Label>}
+        <Label>Наименование<Input value={form.name} onChange={set("name")} required /></Label>
+        <Label>
+          Категория (группа в 1С)
+          <Input value={form.category} onChange={set("category")} list="part-categories" required />
+          <datalist id="part-categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+        </Label>
+        <Label>Производитель<Input value={form.brand} onChange={set("brand")} required /></Label>
+        <Label>OEM-номер<Input value={form.oem} onChange={set("oem")} /></Label>
+        <Label>Цена, ₽<Input type="number" min="0.01" step="0.01" value={form.price} onChange={set("price")} required /></Label>
+        {!part && <Label>Начальный остаток<Input type="number" min="0" value={form.qty} onChange={set("qty")} /></Label>}
+        <Label>Минимальный остаток<Input type="number" min="0" value={form.minQty} onChange={set("minQty")} /></Label>
+      </Grid>
+      <Label style={{ marginTop: 16 }}>
+        Применимость: марка, модель и годы через «|»
+        <Input value={form.fits} onChange={set("fits")} placeholder="Volvo FH 2012-2020|Scania R 2010-" />
+      </Label>
+      <Errors errors={errors} />
+      <Row style={{ marginTop: 12 }}>
+        <Button type="submit">{part ? "Сохранить" : "Добавить товар"}</Button>
+        <Button type="button" $variant="ghost" onClick={() => onDone(false)}>Отмена</Button>
+        <Muted>Изменения попадут в 1С при следующем обмене (каждые 5 секунд, пока в 1С открыта обработка).</Muted>
+      </Row>
+    </Card>
+  );
+}
+
 function StockTab() {
   const [q, setQ] = useState("");
   const [parts, setParts] = useState<Part[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [delta, setDelta] = useState<Record<number, string>>({});
+  // undefined - редактор закрыт, null - новый товар, Part - правка
+  const [editing, setEditing] = useState<Part | null | undefined>(undefined);
 
   const load = useCallback(() => {
     api.adminParts(q || undefined).then((p) => { setParts(p); setErrors([]); }).catch((e) => setErrors(errorsOf(e)));
@@ -148,9 +209,13 @@ function StockTab() {
 
   return (
     <>
-      <Row style={{ marginBottom: 12 }}>
+      <Row style={{ marginBottom: 12, justifyContent: "space-between" }} $wrap>
         <Input placeholder="Поиск по названию, артикулу, OEM" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 320 }} />
+        <Button onClick={() => setEditing(null)} disabled={editing !== undefined}>Добавить товар</Button>
       </Row>
+      {editing !== undefined && (
+        <PartEditor key={editing?.id ?? "new"} part={editing} onDone={(saved) => { setEditing(undefined); if (saved) load(); }} />
+      )}
       <Errors errors={errors} />
       <TableWrap>
         <Table>
@@ -161,7 +226,10 @@ function StockTab() {
             {parts.map((p) => (
               <tr key={p.id} style={{ opacity: p.isActive ? 1 : 0.55 }}>
                 <td>{p.sku}</td>
-                <td>{p.name}<br /><Muted>{p.category} · {p.brand}</Muted></td>
+                <td>
+                  {p.name}<br /><Muted>{p.category} · {p.brand}</Muted><br />
+                  <Button $variant="ghost" style={{ padding: "2px 8px", marginTop: 4 }} onClick={() => setEditing(p)}>Изменить</Button>
+                </td>
                 <td className="num">{rub(p.price)}</td>
                 <td>{stockBadge(p)}</td>
                 <td className="num">{p.minQty}</td>
@@ -318,7 +386,71 @@ function ReportsTab() {
   );
 }
 
-const TABS = { orders: "Заказы", stock: "Склад и каталог", import: "Импорт прайс-листа", reports: "Отчёты" } as const;
+function OneCTab() {
+  const [st, setSt] = useState<OneCStatus | null>(null);
+  const [errors, setErrors] = useState<string[]>([]);
+  useEffect(() => {
+    const load = () => api.oneC().then((s) => { setSt(s); setErrors([]); }).catch((e) => setErrors(errorsOf(e)));
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, []);
+  if (errors.length) return <Errors errors={errors} />;
+  if (!st) return <Muted>Загрузка…</Muted>;
+  return (
+    <>
+      <Card style={{ marginBottom: 16 }}>
+        <Row $wrap $gap={12}>
+          <Badge $tone={st.online ? "ok" : "neutral"}>{st.online ? "1С на связи" : "1С не на связи"}</Badge>
+          <Muted>
+            Последний обмен: {st.lastSeenAt ? new Date(st.lastSeenAt).toLocaleString("ru-RU") : "ещё не было"}.
+            Обмен запускает обработка «Синхронизация с сайтом» в 1С, раз в 5 секунд.
+          </Muted>
+        </Row>
+      </Card>
+      {st.errors.length > 0 && (
+        <Alert $tone="warn">
+          Товары из 1С, которые не приняты (исправьте их в 1С):
+          <ul>{st.errors.map((e, i) => <li key={i}><b>{e.Артикул || "без артикула"}</b>: {e.Причина}</li>)}</ul>
+        </Alert>
+      )}
+      <Two>
+        <div>
+          <h2>Ждут отправки в 1С</h2>
+          <TableWrap>
+            <Table>
+              <thead><tr><th>Артикул</th><th>Наименование в 1С</th></tr></thead>
+              <tbody>
+                {st.pending.map((p) => <tr key={p.sku}><td>{p.sku}</td><td>{p.name}</td></tr>)}
+                {!st.pending.length && <tr><td colSpan={2}><Muted>Всё согласовано с 1С</Muted></td></tr>}
+              </tbody>
+            </Table>
+          </TableWrap>
+        </div>
+        <div>
+          <h2>Журнал обмена</h2>
+          <TableWrap>
+            <Table>
+              <thead><tr><th>Время</th><th>Артикул</th><th>Что произошло</th></tr></thead>
+              <tbody>
+                {st.log.map((l) => (
+                  <tr key={l.id}>
+                    <td><Muted>{new Date(l.createdAt).toLocaleString("ru-RU")}</Muted></td>
+                    <td>{l.sku}</td>
+                    <td>{l.direction === "from1c" ? "1С → сайт: " : "сайт → 1С: "}{l.action}</td>
+                  </tr>
+                ))}
+                {!st.log.length && <tr><td colSpan={3}><Muted>Записей нет</Muted></td></tr>}
+              </tbody>
+            </Table>
+          </TableWrap>
+        </div>
+      </Two>
+    </>
+  );
+}
+
+const TABS = { orders: "Заказы", stock: "Склад и каталог", onec: "Обмен с 1С", import: "Импорт прайс-листа", reports: "Отчёты" } as const;
 
 export function AdminPage() {
   const [token, setTok] = useState(getToken());
@@ -350,6 +482,7 @@ export function AdminPage() {
       </Tabs>
       {tab === "orders" && <OrdersTab />}
       {tab === "stock" && <StockTab />}
+      {tab === "onec" && <OneCTab />}
       {tab === "import" && <ImportTab />}
       {tab === "reports" && <ReportsTab />}
     </Page>

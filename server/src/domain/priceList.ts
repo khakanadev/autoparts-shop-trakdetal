@@ -34,7 +34,7 @@ export interface Directory {
 }
 
 export const HEADER = ["sku", "name", "category", "brand", "oem", "price", "qty", "fits"];
-const SKU = /^[A-Z0-9][A-Z0-9-]{2,31}$/;
+export const SKU = /^[A-Z0-9][A-Z0-9-]{2,31}$/;
 const PRICE = /^\d{1,8}([.,]\d{1,2})?$/;
 const QTY = /^\d{1,6}$/;
 const MIN_YEAR = 1950;

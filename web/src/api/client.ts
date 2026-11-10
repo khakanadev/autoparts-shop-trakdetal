@@ -13,6 +13,28 @@ export interface Part {
   minQty: number;
   isActive: boolean;
   fits: string[];
+  fitsText: string;
+}
+
+/** Карточка товара для создания и правки в админке */
+export interface PartForm {
+  sku?: string;
+  name: string;
+  category: string;
+  brand: string;
+  oem: string;
+  price: number | string;
+  fits: string;
+  qty?: number | string;
+  minQty?: number | string;
+}
+
+export interface OneCStatus {
+  lastSeenAt: string | null;
+  online: boolean;
+  errors: { Артикул: string; Причина: string }[];
+  pending: { sku: string; name: string }[];
+  log: { id: number; sku: string; direction: "from1c" | "to1c"; action: string; createdAt: string }[];
 }
 
 export interface Ref {
@@ -113,6 +135,9 @@ export const api = {
   adminParts: (q?: string) => request<Part[]>("GET", `/api/admin/parts?${qs({ q })}`),
   updatePart: (id: number, patch: { price?: number; isActive?: boolean; minQty?: number }) =>
     request<Part>("PATCH", `/api/admin/parts/${id}`, patch),
+  createPart: (form: PartForm) => request<Part>("POST", "/api/admin/parts", form),
+  editPart: (id: number, form: PartForm) => request<Part>("PUT", `/api/admin/parts/${id}`, form),
+  oneC: () => request<OneCStatus>("GET", "/api/admin/1c"),
   adjustStock: (id: number, delta: number, reason: "receipt" | "adjust") =>
     request<{ qty: number }>("POST", `/api/admin/parts/${id}/stock`, { delta, reason }),
   importPrices: (name: string, csv: string) =>
