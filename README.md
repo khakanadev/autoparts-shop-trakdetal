@@ -15,7 +15,7 @@
 | Расчёт и правила | подбор по применимости, сумма заказа, переходы статусов, списание «всё или ничего» | `domain/order.ts`, `service/orders.ts` |
 | Хранение | PostgreSQL 16: каталог, применимость, остатки, заказы, журнал движения, отклонённые строки | `db/init.sql`, `db/seed.sql` |
 | Отчёт | продажи по категориям, остаток ниже минимума, популярные позиции, отклонённые строки; выгрузка сводки остатков в CSV | `repository/reports.ts`, `domain/summary.ts`, вкладка «Отчёты» |
-| Тесты | 99 тестов сервера на трёх уровнях (ядро, адаптеры, реальная база) и 7 тестов фронтенда | `server/tests`, `web/src/*.test.ts` |
+| Тесты | 119 тестов сервера на трёх уровнях (ядро, адаптеры, реальная база) и 7 тестов фронтенда | `server/tests`, `web/src/*.test.ts` |
 
 ## Что нужно установить
 
@@ -49,7 +49,7 @@ docker compose run --rm --no-deps api node dist/cli.js import --url http://suppl
 ## Тесты и линтер
 
 ```bash
-docker compose --profile test run --rm --build test   # все 99 тестов сервера, включая работу с PostgreSQL
+docker compose --profile test run --rm --build test   # все 119 тестов сервера, включая работу с PostgreSQL
 npm --prefix server ci && npm --prefix server run test:unit   # без Docker, только ядро
 npm --prefix web ci && npm --prefix web test
 npm --prefix server run lint && npm --prefix web run lint
@@ -67,7 +67,7 @@ pull request: lint → тесты (юнит и интеграционные с �
 
 | Уровень | Что проверяет | Чем подменяются внешние части | Файлы |
 |---|---|---|---|
-| 1. Ядро | правила VIN, заказа, прайс-листа, сводки; сервис загрузки | `InMemoryPriceStore`, время — параметр `now` | `tests/unit/vin, order, priceList, summary, importService` |
+| 1. Ядро | правила VIN, заказа, прайс-листа, сводки; сервис загрузки | `InMemoryPriceStore`, время — параметр `now` | `tests/unit/vin, order, priceList, card, summary, importService` |
 | 2. Адаптеры | HTTP API, клиент поставщика | заглушка пула соединений, заглушки `fetch` и `sleep` | `tests/unit/apiAdapter, supplierClient` |
 | 3. Настоящие системы | SQL, транзакции, блокировки | ничем — база `autoparts_test` | `tests/integration/api.test.ts` |
 
@@ -100,14 +100,15 @@ docker compose exec -T db pg_restore -U autoparts -d autoparts_restore < autopar
 ```
 db/            init.sql (схема, идемпотентная), seed.sql (справочники и каталог), test_db.sql
 server/        API на Node.js + TypeScript + Express
-  src/domain/      ядро: vin.ts, order.ts, priceList.ts - без базы и сети
+  src/domain/      ядро: vin.ts, order.ts, priceList.ts, card.ts, oneC.ts - без базы и сети
   src/repository/  SQL-запросы (драйвер pg, только параметры $1, $2...)
-  src/service/     сценарии: заказ в транзакции, импорт прайс-листа
+  src/service/     сценарии: заказ в транзакции, импорт прайс-листа, синхронизация с 1С
   src/api/app.ts   HTTP-маршруты
   src/cli.ts       команды init, import, simulate, report
   tests/           unit/ и integration/
 web/           SPA на React 18 + TypeScript + Vite + styled-components, отдаётся nginx
 exchange/      файлы обмена: прайс-лист поставщика
+1c/            обработка 1С для синхронизации каталога: модуль, готовый .epf, скрипт сборки
 .github/       CI (workflows/ci.yml), шаблоны pull request и задачи
 .vscode/       задачи и рекомендуемые расширения
 ```
@@ -140,11 +141,19 @@ BOD-VF-001;Зеркало заднего вида основное;Кузов и
 
 «Продано» — по отгруженным и выполненным заказам (позиция без продаж — с нулём), «К закупке» = max(Минимум − Остаток, 0). Файл `exchange/svodka_ostatkov.csv` создаётся заново при каждой выгрузке и не хранится в Git.
 
+## Синхронизация с 1С
+
+Каталог можно вести и в админке сайта, и в 1С:Розница: обработка `1c/SyncTrakdetal.epf` раз в 5 секунд
+обменивается с сайтом изменёнными товарами в обе стороны. Ключ товара — артикул. Если товар правили с обеих сторон, остаётся версия сайта.
+Остаток ведёт только сайт. Состояние обмена, очередь отправки в 1С и журнал видны в админке на вкладке «Обмен с 1С».
+Подробности и соответствие полей — в [1c/README.md](1c/README.md).
+
 ## Таблицы базы
 
 `make`, `wmi`, `model`, `category` — справочники; `part`, `fitment`, `stock` — каталог, применимость
 и остаток; `customer`, `orders`, `order_item` — заказы; `stock_movement` — журнал движения товара;
-`import_rejected` — отклонённые строки.
+`import_rejected` — отклонённые строки; `onec_state`, `onec_log` — состояние и журнал обмена с 1С
+(в `part.sync_hash` — хеш карточки при последнем согласовании с 1С).
 
 ## API
 
@@ -155,6 +164,9 @@ BOD-VF-001;Зеркало заднего вида основное;Кузов и
 | POST | `/api/orders` | оформление заказа |
 | GET/PATCH | `/api/admin/orders[/:id]` | заказы и смена статуса (токен) |
 | GET/PATCH | `/api/admin/parts[/:id]`, POST `/api/admin/parts/:id/stock` | каталог и остатки (токен) |
+| POST/PUT | `/api/admin/parts`, `/api/admin/parts/:id` | создание и правка карточки товара (токен) |
+| GET | `/api/admin/1c` | состояние обмена с 1С (токен) |
+| POST | `/api/1c/sync`, `/api/1c/ack` | обмен с обработкой 1С (токен) |
 | POST | `/api/admin/import?name=` | импорт прайс-листа (токен) |
 | GET | `/api/admin/reports` | отчёты (токен) |
 | GET | `/api/admin/export` | сводка остатков CSV (токен) |
