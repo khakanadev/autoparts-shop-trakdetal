@@ -1,5 +1,3 @@
-// Карточка товара: то, что редактируется в админке и в 1С (остаток сюда не входит - его ведёт сайт).
-// Хеш карточки показывает, менялась ли она после последней синхронизации с 1С.
 import { createHash } from "node:crypto";
 import { SKU, parseFits, type Directory, type Fit } from "./priceList.js";
 
@@ -14,7 +12,6 @@ export interface Card {
   fits: Fit[];
 }
 
-/** Данные карточки в том виде, как они приходят из формы или из 1С: ещё не проверены. */
 export interface CardInput {
   sku: unknown;
   name: unknown;
@@ -22,7 +19,6 @@ export interface CardInput {
   brand: unknown;
   oem?: unknown;
   price: unknown;
-  /** Применимость строкой: "Volvo FH 2012-2020|Scania R 2010-" (допускаются разделители | ; ,) */
   fits?: unknown;
   active?: unknown;
 }
@@ -42,7 +38,6 @@ export function fitsToText(fits: Fit[], separator = "|"): string {
   return sortFits(fits).map(fitText).join(separator);
 }
 
-/** Хеш не зависит от порядка применимости и формы записи цены. */
 export function cardHash(c: Card): string {
   const data = [c.sku, c.name, c.category, c.brand, c.oem ?? "", c.price.toFixed(2), c.active, sortFits(c.fits).map(fitText)];
   return createHash("sha1").update(JSON.stringify(data)).digest("hex");

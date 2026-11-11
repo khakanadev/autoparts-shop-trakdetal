@@ -1,18 +1,14 @@
-// Хранилище для загрузки прайс-листа. Сервису нужны три операции: справочники для сверки,
-// запись корректной строки и запись отклонённой. Реализаций две: PostgreSQL и в памяти (для тестов).
 import type { Pool, PoolClient } from "pg";
 import type { Directory, PriceRow, RejectedRow } from "../domain/priceList.js";
 import { loadDirectory } from "./catalog.js";
 
 export interface PriceStoreTx {
-  /** Добавляет или обновляет товар по артикулу; created = true, если товар новый. */
   upsertPart(row: PriceRow): Promise<{ created: boolean }>;
   saveRejected(source: string, rej: RejectedRow): Promise<void>;
 }
 
 export interface PriceStore {
   directory(): Promise<Directory>;
-  /** Все записи одной загрузки выполняются вместе: при сбое не остаётся половины прайс-листа. */
   transaction<T>(fn: (tx: PriceStoreTx) => Promise<T>): Promise<T>;
 }
 
@@ -85,7 +81,6 @@ export class PgPriceStore implements PriceStore {
   }
 }
 
-/** Хранилище в памяти: сервис проверяется без базы, а поведение совпадает с PostgreSQL. */
 export class InMemoryPriceStore implements PriceStore, PriceStoreTx {
   parts = new Map<string, PriceRow>();
   rejected: (RejectedRow & { source: string })[] = [];

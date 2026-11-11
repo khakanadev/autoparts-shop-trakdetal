@@ -1,5 +1,3 @@
-// Создание и правка карточки товара из админки. В 1С изменения уйдут сами при следующем обмене:
-// хеш карточки перестанет совпадать с последним согласованным.
 import type { Pool } from "pg";
 import { validateCard, type CardInput } from "../domain/card.js";
 import { loadDirectory } from "../repository/catalog.js";
@@ -31,7 +29,6 @@ export async function createPart(pool: Pool, form: PartForm): Promise<number> {
   });
 }
 
-/** Артикул - ключ обмена с 1С, поэтому при правке он не меняется. */
 export async function editPart(pool: Pool, id: number, form: PartForm): Promise<boolean> {
   return inTransaction(pool, async (c) => {
     const cur = await c.query<{ sku: string; active: boolean }>(

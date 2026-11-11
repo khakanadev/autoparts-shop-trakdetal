@@ -1,5 +1,3 @@
-// Команды обслуживания: init, import, report, simulate.
-// Запуск в контейнере: docker compose run --rm api node dist/cli.js <команда>
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { settingsFromEnv } from "./config.js";
@@ -13,7 +11,6 @@ import { PgPriceStore } from "./repository/priceStore.js";
 import { toSummaryCsv } from "./domain/summary.js";
 import { SupplierClient, SupplierError } from "./supplierClient.js";
 
-/** Повторяемый генератор псевдослучайных чисел: один seed - один и тот же набор заказов. */
 export function rng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {

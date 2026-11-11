@@ -1,5 +1,3 @@
-// Проверка и расшифровка VIN по ISO 3779. Чистые функции: ничего не знают о базе и сети.
-
 const VIN_CHARS = /^[0-9A-HJ-NPR-Z]{17}$/; // без I, O, Q
 const ALLOWED = "0123456789ABCDEFGHJKLMNPRSTUVWXYZ";
 
@@ -12,7 +10,7 @@ TRANSLIT.R = 9;
 
 const WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
 
-// Код модельного года (10-й символ) повторяется с циклом 30 лет: A = 1980 и 2010
+// год повторяется раз в 30 лет: A = 1980 и 2010
 const YEAR_CODES = "ABCDEFGHJKLMNPRSTVWXY123456789";
 
 export interface VinCheck {
@@ -44,11 +42,6 @@ export function vinCheckDigit(vin: string): string {
   return r === 10 ? "X" : String(r);
 }
 
-/**
- * Ошибки делают VIN непригодным для подбора. Несовпадение контрольной цифры - только
- * предупреждение: в Северной Америке она обязательна, а европейские изготовители
- * грузовиков (Volvo, Scania, MAN) её часто не соблюдают.
- */
 export function validateVin(raw: string | null | undefined): VinCheck {
   const vin = normalizeVin(raw);
   const result: VinCheck = { vin, errors: [], warnings: [] };
@@ -68,7 +61,6 @@ export function validateVin(raw: string | null | undefined): VinCheck {
   return result;
 }
 
-/** Модельный год по 10-му символу; из двух возможных выбирается последний, не позже следующего года. */
 export function decodeModelYear(code: string, now: Date = new Date()): number | null {
   const idx = YEAR_CODES.indexOf(code);
   if (idx < 0) return null;
@@ -78,7 +70,6 @@ export function decodeModelYear(code: string, now: Date = new Date()): number | 
   return year;
 }
 
-/** wmiMap: код WMI -> марка (берётся из справочника в базе и передаётся аргументом). */
 export function decodeVin(vin: string, wmiMap: Record<string, string>, now: Date = new Date()): DecodedVin {
   const v = normalizeVin(vin);
   const wmi = v.slice(0, 3);

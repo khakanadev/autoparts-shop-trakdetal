@@ -1,19 +1,15 @@
--- Схема базы данных интернет-магазина автозапчастей для грузовых автомобилей.
--- Скрипт идемпотентный: повторный запуск ничего не ломает и не дублирует данные.
-
--- Справочник марок грузовиков
+-- марки
 CREATE TABLE IF NOT EXISTS make (
     id   SMALLSERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE
 );
 
--- Код изготовителя (WMI) - первые три символа VIN
+-- WMI - первые 3 символа VIN
 CREATE TABLE IF NOT EXISTS wmi (
     code    CHAR(3) PRIMARY KEY,
     make_id SMALLINT NOT NULL REFERENCES make(id) ON DELETE RESTRICT
 );
 
--- Модельный ряд
 CREATE TABLE IF NOT EXISTS model (
     id      SERIAL PRIMARY KEY,
     make_id SMALLINT NOT NULL REFERENCES make(id) ON DELETE RESTRICT,
@@ -26,7 +22,6 @@ CREATE TABLE IF NOT EXISTS category (
     name TEXT NOT NULL UNIQUE
 );
 
--- Каталог запчастей
 CREATE TABLE IF NOT EXISTS part (
     id          SERIAL PRIMARY KEY,
     sku         TEXT NOT NULL UNIQUE,
@@ -38,7 +33,7 @@ CREATE TABLE IF NOT EXISTS part (
     is_active   BOOLEAN NOT NULL DEFAULT TRUE
 );
 
--- Применимость: какая запчасть подходит к какой модели и в каких годах выпуска
+-- применимость
 CREATE TABLE IF NOT EXISTS fitment (
     part_id   INT NOT NULL REFERENCES part(id) ON DELETE CASCADE,
     model_id  INT NOT NULL REFERENCES model(id) ON DELETE RESTRICT,
@@ -48,7 +43,6 @@ CREATE TABLE IF NOT EXISTS fitment (
     CHECK (year_from IS NULL OR year_to IS NULL OR year_to >= year_from)
 );
 
--- Складской остаток
 CREATE TABLE IF NOT EXISTS stock (
     part_id   INT PRIMARY KEY REFERENCES part(id) ON DELETE CASCADE,
     qty       INT NOT NULL DEFAULT 0 CHECK (qty >= 0),
@@ -63,7 +57,7 @@ CREATE TABLE IF NOT EXISTS customer (
     UNIQUE (phone)
 );
 
--- Заказ; статусы: new -> confirmed -> shipped -> completed, отмена до отгрузки
+-- new -> confirmed -> shipped -> completed
 CREATE TABLE IF NOT EXISTS orders (
     id          SERIAL PRIMARY KEY,
     customer_id INT NOT NULL REFERENCES customer(id) ON DELETE RESTRICT,
@@ -81,7 +75,7 @@ CREATE TABLE IF NOT EXISTS order_item (
     PRIMARY KEY (order_id, part_id)
 );
 
--- Журнал движения товара: каждое изменение остатка оставляет запись
+-- движение товара
 CREATE TABLE IF NOT EXISTS stock_movement (
     id         BIGSERIAL PRIMARY KEY,
     part_id    INT NOT NULL REFERENCES part(id) ON DELETE CASCADE,
@@ -91,7 +85,7 @@ CREATE TABLE IF NOT EXISTS stock_movement (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Строки прайс-листа поставщика, не прошедшие проверку, - с причиной отклонения
+-- отклонённые строки прайса
 CREATE TABLE IF NOT EXISTS import_rejected (
     id          BIGSERIAL PRIMARY KEY,
     source_file TEXT NOT NULL,
@@ -101,18 +95,16 @@ CREATE TABLE IF NOT EXISTS import_rejected (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Синхронизация с 1С. sync_hash - хеш карточки товара на момент последнего согласования с 1С:
--- если текущая карточка даёт другой хеш, товар изменён на сайте и ждёт отправки в 1С.
+-- sync_hash - хеш карточки при последней синхронизации с 1С
 ALTER TABLE part ADD COLUMN IF NOT EXISTS sync_hash TEXT;
 
--- Состояние обмена: когда 1С последний раз выходила на связь и какие ошибки вернул последний обмен
+-- обмен с 1С
 CREATE TABLE IF NOT EXISTS onec_state (
     id           SMALLINT PRIMARY KEY CHECK (id = 1),
     last_seen_at TIMESTAMPTZ,
     last_errors  JSONB NOT NULL DEFAULT '[]'
 );
 
--- Журнал обмена с 1С: что и в какую сторону передано
 CREATE TABLE IF NOT EXISTS onec_log (
     id         BIGSERIAL PRIMARY KEY,
     sku        TEXT NOT NULL,
@@ -128,7 +120,6 @@ CREATE INDEX IF NOT EXISTS ix_orders_status ON orders (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_movement_part ON stock_movement (part_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_onec_log_time ON onec_log (created_at DESC);
 
--- Отчёт: продажи по категориям (только выполненные и отгруженные заказы)
 CREATE OR REPLACE VIEW v_sales_by_category AS
 SELECT c.name AS category,
        COUNT(DISTINCT o.id) AS orders,
@@ -145,7 +136,6 @@ LEFT JOIN orders o ON o.id = sold.order_id
 LEFT JOIN order_item oi ON oi.order_id = sold.order_id AND oi.part_id = sold.part_id
 GROUP BY c.name;
 
--- Отчёт: позиции с остатком ниже минимального
 CREATE OR REPLACE VIEW v_low_stock AS
 SELECT p.sku, p.name, s.qty, s.min_qty
 FROM part p JOIN stock s ON s.part_id = p.id

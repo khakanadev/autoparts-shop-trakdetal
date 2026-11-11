@@ -1,4 +1,3 @@
-// Общие элементы интерфейса на styled-components.
 import styled, { css } from "styled-components";
 
 export const Page = styled.main`

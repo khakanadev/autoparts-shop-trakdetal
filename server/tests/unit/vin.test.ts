@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decodeModelYear, decodeVin, normalizeVin, validateVin, vinCheckDigit } from "../../src/domain/vin.js";
 
-// Общеизвестный пример из описания алгоритма (ISO 3779 / 49 CFR 565): контрольная цифра X
+// пример из ISO 3779, контрольная цифра X
 const KNOWN_GOOD = "1M8GDM9AXKP042788";
 const NOW = new Date("2026-10-25T12:00:00Z");
 const WMI = { YV2: "Volvo", YS2: "Scania", XTC: "KAMAZ" };

@@ -1,4 +1,3 @@
-// Запросы для отчётов: группировка, соединение, фильтр по времени (методичка 4, задание).
 import type { SummaryRow } from "../domain/summary.js";
 import type { Db } from "./catalog.js";
 
@@ -42,7 +41,6 @@ export async function rejectedImports(db: Db, limit = 50) {
   return r.rows;
 }
 
-/** LEFT JOIN: позиция без продаж тоже попадает в сводку - с нулём. */
 export async function stockSummary(db: Db): Promise<SummaryRow[]> {
   const r = await db.query<SummaryRow>(
     `SELECT p.sku, p.name, c.name AS category, s.qty, s.min_qty AS "minQty", COALESCE(sold.units, 0)::int AS sold

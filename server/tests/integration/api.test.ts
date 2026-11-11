@@ -1,5 +1,3 @@
-// Интеграционные тесты на настоящей PostgreSQL. Без переменной DB_HOST пропускаются,
-// поэтому юнит-тесты можно запускать на машине без базы.
 import { readFileSync } from "node:fs";
 import request from "supertest";
 import type { Pool } from "pg";
@@ -11,7 +9,7 @@ import { applySchema, createPool } from "../../src/db.js";
 const enabled = Boolean(process.env.DB_HOST);
 const TOKEN = "test-token";
 
-// Тесты пересоздают схему, поэтому работают только с отдельной тестовой базой
+// только на тестовой базе: схема пересоздаётся
 if (enabled && !String(process.env.DB_NAME).endsWith("_test")) {
   throw new Error("интеграционные тесты запускаются только на базе с именем *_test");
 }
@@ -177,7 +175,6 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
       return r.body as { Создано: number; Обновлено: number; Скрыто: number; Конфликтов: number;
         Ошибки: { Артикул: string; Причина: string }[]; Изменения: Item[] };
     };
-    /** «1С» записывает изменения сайта к себе и подтверждает их */
     const take = async (changes: Item[]) => {
       for (const ch of changes) {
         const { Артикул, Наименование, Категория, Производитель, Цена, Описание, ПометкаУдаления } = ch;
