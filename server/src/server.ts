@@ -1,4 +1,3 @@
-// Точка сборки: только здесь создаётся пул соединений и запускается HTTP-сервер.
 import { createApp } from "./api/app.js";
 import { settingsFromEnv } from "./config.js";
 import { applySchema, createPool, waitForDb } from "./db.js";

@@ -1,5 +1,3 @@
-// Правила заказа: проверка запроса, остатков, расчёт суммы и переходы статусов.
-
 export type OrderStatus = "new" | "confirmed" | "shipped" | "completed" | "cancelled";
 
 export const STATUS_TITLES: Record<OrderStatus, string> = {
@@ -38,7 +36,6 @@ export interface OrderRequest {
   vin?: string | null;
 }
 
-/** Состояние позиции на складе на момент оформления. */
 export interface StockInfo {
   partId: number;
   sku: string;
@@ -78,7 +75,6 @@ export function validateOrderRequest(req: OrderRequest): string[] {
   return errors;
 }
 
-/** Проверяет, что каждую позицию можно продать. Пустой список - можно оформлять. */
 export function checkStock(items: OrderLine[], stock: Map<number, StockInfo>): string[] {
   const errors: string[] = [];
   for (const line of items) {
@@ -94,7 +90,7 @@ export function checkStock(items: OrderLine[], stock: Map<number, StockInfo>): s
   return errors;
 }
 
-/** Сумма в копейках считается целыми числами, чтобы не накапливать ошибку округления. */
+// считаем в копейках
 export function orderTotal(items: OrderLine[], stock: Map<number, StockInfo>): number {
   const kopecks = items.reduce((sum, line) => {
     const price = stock.get(line.partId)?.price ?? 0;
@@ -111,7 +107,6 @@ export function allowedTransitions(from: OrderStatus): OrderStatus[] {
   return TRANSITIONS[from] ?? [];
 }
 
-/** Отмена возвращает товар на склад, только если он ещё не отгружен. */
 export function returnsStock(from: OrderStatus, to: OrderStatus): boolean {
   return to === "cancelled" && (from === "new" || from === "confirmed");
 }

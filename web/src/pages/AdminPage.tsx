@@ -116,7 +116,6 @@ function OrdersTab() {
 
 const EMPTY_FORM: PartForm = { sku: "", name: "", category: "", brand: "", oem: "", price: "", fits: "", qty: 0, minQty: 2 };
 
-/** Создание и правка карточки. Артикул - ключ обмена с 1С, поэтому у существующего товара не меняется. */
 function PartEditor({ part, onDone }: { part: Part | null; onDone: (saved: boolean) => void }) {
   const [form, setForm] = useState<PartForm>(part ? {
     name: part.name, category: part.category, brand: part.brand, oem: part.oemNumber ?? "",

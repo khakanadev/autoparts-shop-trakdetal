@@ -1,11 +1,3 @@
-// Двусторонняя синхронизация каталога с 1С. Инициатор - обработка в 1С, раз в несколько секунд:
-//   1) POST /api/1c/sync - 1С присылает все свои товары; сайт принимает изменённые в 1С
-//      и отвечает списком товаров, изменённых на сайте (они ещё не согласованы с 1С);
-//   2) POST /api/1c/ack  - 1С сообщает, какие из них записала; сайт помечает их согласованными.
-// Как понять, кто менял товар: у каждого товара хранится sync_hash - хеш карточки при последнем
-// согласовании. Хеш из 1С отличается от него - товар правили в 1С; хеш карточки сайта - на сайте.
-// Правили с обеих сторон (или товар ещё ни разу не согласовывался) - побеждает сайт.
-// Остаток ведёт только сайт: из 1С он не принимается, в 1С уходит для справки.
 import type { Pool, PoolClient } from "pg";
 import { cardHash, fitsToText, validateCard, type Card } from "../domain/card.js";
 import { fromOneC, toOneC, type OneCCard, type OneCItem } from "../domain/oneC.js";
@@ -28,7 +20,6 @@ export interface SyncResult {
   Изменения: OneCCard[];
 }
 
-/** Товары сайта, которые изменились после последнего согласования с 1С. */
 async function pending(db: PoolClient | Pool): Promise<OneCCard[]> {
   const out: OneCCard[] = [];
   for (const s of (await loadCards(db)).values()) {
@@ -112,7 +103,6 @@ export async function syncFromOneC(pool: Pool, body: unknown, now = new Date()):
   });
 }
 
-/** 1С записала товары: помечаем согласованными те, что не успели снова измениться на сайте. */
 export async function ackFromOneC(pool: Pool, body: unknown): Promise<{ Подтверждено: number }> {
   const items = (body as { Товары?: unknown } | null)?.Товары;
   if (!Array.isArray(items)) throw new DomainError(["ожидается объект { Товары: [{ Артикул, Хеш }] }"]);
@@ -135,7 +125,6 @@ export async function ackFromOneC(pool: Pool, body: unknown): Promise<{ Подт
   });
 }
 
-/** Для вкладки «Обмен с 1С» в админке. 1С считается на связи, если обращалась за последние 15 секунд. */
 export async function oneCStatus(pool: Pool, now = new Date()) {
   const state = await oneCState(pool);
   const waiting = (await pending(pool)).map((p) => ({ sku: p.Артикул, name: p.Наименование }));

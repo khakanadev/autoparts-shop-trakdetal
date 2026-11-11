@@ -1,6 +1,3 @@
--- Начальные данные. Идемпотентно: ON CONFLICT DO NOTHING.
--- Артикулы и OEM-номера условные, цены приведены для демонстрации.
-
 INSERT INTO make (name) VALUES
     ('Volvo'), ('Scania'), ('MAN'), ('Mercedes-Benz'), ('DAF'), ('KAMAZ'), ('Iveco')
 ON CONFLICT (name) DO NOTHING;
@@ -34,7 +31,7 @@ INSERT INTO category (name) VALUES
     ('Электрика и свет'), ('Трансмиссия'), ('Кузов и кабина')
 ON CONFLICT (name) DO NOTHING;
 
--- Запчасти: артикул, наименование, категория, производитель, OEM, цена, остаток, минимум
+-- артикул, наименование, категория, производитель, OEM, цена, остаток, минимум
 DROP TABLE IF EXISTS seed_part;
 CREATE TEMP TABLE seed_part (
     sku TEXT, name TEXT, category TEXT, brand TEXT, oem TEXT, price NUMERIC, qty INT, min_qty INT
@@ -81,7 +78,7 @@ INSERT INTO stock (part_id, qty, min_qty)
 SELECT p.id, s.qty, s.min_qty FROM seed_part s JOIN part p ON p.sku = s.sku
 ON CONFLICT (part_id) DO NOTHING;
 
--- Применимость: артикул, марка, модель, год с, год по (NULL - без ограничения)
+-- артикул, марка, модель, год с, год по
 DROP TABLE IF EXISTS seed_fit;
 CREATE TEMP TABLE seed_fit (sku TEXT, make TEXT, model TEXT, y1 SMALLINT, y2 SMALLINT);
 

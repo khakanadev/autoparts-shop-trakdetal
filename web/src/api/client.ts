@@ -1,5 +1,3 @@
-// Тонкая обёртка над fetch: все запросы к серверу проходят здесь.
-
 export interface Part {
   id: number;
   sku: string;
@@ -16,7 +14,6 @@ export interface Part {
   fitsText: string;
 }
 
-/** Карточка товара для создания и правки в админке */
 export interface PartForm {
   sku?: string;
   name: string;
@@ -151,7 +148,6 @@ export const api = {
   }>("GET", "/api/admin/reports"),
 };
 
-/** Скачивает сводку остатков: заголовок с токеном не передать обычной ссылкой, поэтому через fetch. */
 export async function downloadSummary(): Promise<void> {
   const res = await fetch("/api/admin/export", { headers: { "x-admin-token": getToken() } });
   if (!res.ok) throw new ApiError(res.status, [`ошибка ${res.status}`]);

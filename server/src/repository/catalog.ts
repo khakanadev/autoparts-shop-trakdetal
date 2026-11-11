@@ -1,4 +1,3 @@
-// Запросы к каталогу. Значения передаются только параметрами ($1, $2...), без склейки строк.
 import type { Pool, PoolClient } from "pg";
 import type { Directory } from "../domain/priceList.js";
 
@@ -28,7 +27,6 @@ export interface PartRow {
   minQty: number;
   isActive: boolean;
   fits: string[];
-  /** Применимость в формате формы и прайс-листа: "Volvo FH 2012-2020|Scania R" */
   fitsText: string;
 }
 

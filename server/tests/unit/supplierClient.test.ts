@@ -1,8 +1,6 @@
-// Адаптер HTTP-сервиса поставщика: вместо сети - заглушка fetch, вместо ожидания - мгновенный sleep.
 import { describe, expect, it } from "vitest";
 import { SupplierClient, SupplierError } from "../../src/supplierClient.js";
 
-/** Заглушка fetch: отдаёт заготовленные ответы или ошибки по очереди и считает вызовы. */
 function fakeFetch(...answers: (Response | Error)[]) {
   const calls: { url: string; signal?: AbortSignal | null }[] = [];
   const fn = (async (url: string, init?: RequestInit) => {
