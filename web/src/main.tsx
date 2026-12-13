@@ -7,6 +7,7 @@ import { Layout } from "./components/Layout";
 import { AdminPage } from "./pages/AdminPage";
 import { CartPage } from "./pages/CartPage";
 import { CatalogPage } from "./pages/CatalogPage";
+import { OrderPage } from "./pages/OrderPage";
 import { VinPage } from "./pages/VinPage";
 import { GlobalStyle, theme } from "./styles/theme";
 
@@ -21,6 +22,7 @@ createRoot(document.getElementById("root")!).render(
               <Route index element={<CatalogPage />} />
               <Route path="vin" element={<VinPage />} />
               <Route path="cart" element={<CartPage />} />
+              <Route path="order" element={<OrderPage />} />
               <Route path="admin" element={<AdminPage />} />
               <Route path="*" element={<CatalogPage />} />
             </Route>

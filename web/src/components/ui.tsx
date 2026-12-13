@@ -1,5 +1,6 @@
 // Общие элементы интерфейса на styled-components.
 import styled, { css } from "styled-components";
+import { STATUS_TITLES, type OrderStatus } from "../api/client";
 
 export const Page = styled.main`
   max-width: 1200px;
@@ -112,6 +113,15 @@ export const Badge = styled.span<{ $tone?: "ok" | "warn" | "danger" | "neutral" 
     `;
   }}
 `;
+
+const STATUS_TONE: Record<OrderStatus, "ok" | "warn" | "danger" | "neutral"> = {
+  new: "warn", confirmed: "neutral", shipped: "neutral", completed: "ok", cancelled: "danger",
+};
+
+/** Статус заказа цветной меткой: в админке и на странице «Мой заказ». */
+export function StatusBadge({ status }: { status: OrderStatus }) {
+  return <Badge $tone={STATUS_TONE[status]}>{STATUS_TITLES[status]}</Badge>;
+}
 
 export const Alert = styled.div<{ $tone?: "danger" | "ok" | "warn" }>`
   padding: 10px 12px;

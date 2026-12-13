@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import styled from "styled-components";
-import { ApiError, api, rub } from "../api/client";
+import { ApiError, api, rub, type PlacedOrder } from "../api/client";
 import { useCart } from "../cart";
 import { Alert, Button, Card, Errors, Input, Label, Muted, Page, Row, Table, TableWrap } from "../components/ui";
 
@@ -24,13 +24,49 @@ const Total = styled.div`
   font-weight: 700;
 `;
 
+const Code = styled.div`
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  margin: 8px 0 12px;
+`;
+
+/** Сразу после оформления: номер заказа и код доступа, без которого заказ никому не показывается. */
+function OrderPlaced({ order }: { order: PlacedOrder }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard?.writeText(order.accessCode).then(() => setCopied(true), () => setCopied(false));
+  };
+  return (
+    <Page>
+      <Alert $tone="ok">
+        Заказ № {order.id} на сумму {rub(order.total)} оформлен. Менеджер свяжется с вами для подтверждения.
+      </Alert>
+      <Card style={{ marginBottom: 16 }}>
+        <Muted>Код доступа к заказу</Muted>
+        <Code>{order.accessCode}</Code>
+        <p>
+          Сохраните номер заказа и этот код: по ним заказ можно посмотреть на странице «Мой заказ».
+          Код показывается только сейчас; без него посторонние не увидят ни заказ, ни ваши контакты.
+        </p>
+        <Row $wrap>
+          <Button type="button" $variant="ghost" onClick={copy}>{copied ? "Скопировано" : "Скопировать код"}</Button>
+          <Link to="/order" state={{ id: order.id, code: order.accessCode }}>Открыть заказ</Link>
+        </Row>
+      </Card>
+      <Link to="/">Вернуться в каталог</Link>
+    </Page>
+  );
+}
+
 export function CartPage() {
   const cart = useCart();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
-  const [done, setDone] = useState<{ id: number; total: number } | null>(null);
+  const [done, setDone] = useState<PlacedOrder | null>(null);
   const [sending, setSending] = useState(false);
 
   const submit = async (e: FormEvent) => {
@@ -51,16 +87,7 @@ export function CartPage() {
     }
   };
 
-  if (done) {
-    return (
-      <Page>
-        <Alert $tone="ok">
-          Заказ № {done.id} на сумму {rub(done.total)} оформлен. Менеджер свяжется с вами для подтверждения.
-        </Alert>
-        <Link to="/">Вернуться в каталог</Link>
-      </Page>
-    );
-  }
+  if (done) return <OrderPlaced order={done} />;
 
   if (!cart.lines.length) {
     return (
