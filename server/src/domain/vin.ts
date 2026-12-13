@@ -1,3 +1,12 @@
+// Основа - пример руководителя курсового проекта, пакет t26_autoparts (core.py: vin_check_digit,
+// validate_vin, decode_vin; тесты test_t26.py). Взято: таблица перевода букв в числа, веса позиций,
+// контрольный символ как сумма по модулю 11 (остаток 10 - «X»), алфавит без I, O, Q и порядок проверок
+// «длина - допустимые символы - контрольный символ». Изменено: несовпадение контрольного символа -
+// предупреждение, а не ошибка и не флаг check_digit; при нормализации убираются пробелы и дефисы;
+// марка по WMI берётся из таблицы wmi в базе (аргумент wmiMap), а не из словаря в коде, неизвестный
+// WMI - null вместо «неизвестно»; добавлены модельный год по 10-му символу и проверка типа значения.
+import { typeName } from "./input.js";
+
 const VIN_CHARS = /^[0-9A-HJ-NPR-Z]{17}$/; // без I, O, Q
 const ALLOWED = "0123456789ABCDEFGHJKLMNPRSTUVWXYZ";
 
@@ -27,10 +36,11 @@ export interface DecodedVin {
   serial: string;
 }
 
-export function normalizeVin(raw: string | null | undefined): string {
-  return (raw ?? "").replace(/[\s-]/g, "").toUpperCase();
+export function normalizeVin(raw: unknown): string {
+  return typeof raw === "string" ? raw.replace(/[\s-]/g, "").toUpperCase() : "";
 }
 
+/** Контрольный символ (9-я позиция), как vin_check_digit в t26_autoparts: сумма «значение символа x вес» по модулю 11. */
 export function vinCheckDigit(vin: string): string {
   let total = 0;
   for (let i = 0; i < 17; i++) {
@@ -42,9 +52,14 @@ export function vinCheckDigit(vin: string): string {
   return r === 10 ? "X" : String(r);
 }
 
-export function validateVin(raw: string | null | undefined): VinCheck {
+export function validateVin(raw: unknown): VinCheck {
   const vin = normalizeVin(raw);
   const result: VinCheck = { vin, errors: [], warnings: [] };
+  if (raw !== undefined && raw !== null && typeof raw !== "string") {
+    // VIN числом (12345678901234567) или объектом: это ошибка запроса, а не повод для ответа 500
+    result.errors.push(`ожидается строка из 17 символов, получено ${typeName(raw)}`);
+    return result;
+  }
   if (vin.length !== 17) {
     result.errors.push(`VIN должен содержать 17 символов, получено ${vin.length}`);
     return result;

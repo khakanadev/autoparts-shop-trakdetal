@@ -23,7 +23,8 @@ export interface CardInput {
   active?: unknown;
 }
 
-const MAX_PRICE = 99_999_999.99;
+/** Предел столбца NUMERIC(10, 2) */
+export const MAX_PRICE = 99_999_999.99;
 
 export function fitText(f: Fit): string {
   const years = f.yearFrom === null && f.yearTo === null ? "" : ` ${f.yearFrom ?? ""}-${f.yearTo ?? ""}`;

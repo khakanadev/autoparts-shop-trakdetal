@@ -84,8 +84,51 @@ jobs:
           name: report-integration
           path: server/report-integration.xml
 
+  # Покрытие кода сервера: все тесты на PostgreSQL с @vitest/coverage-v8. Порог задан в server/vitest.config.ts -
+  # если покрытие ниже, задание падает. HTML-отчёт - артефакт coverage-server, таблица по файлам - в сводке запуска.
+  coverage:
+    needs: lint
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: autoparts_test
+          POSTGRES_USER: autoparts
+          POSTGRES_PASSWORD: ci_password_2026
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U autoparts -d autoparts_test"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      DB_HOST: localhost
+      DB_NAME: autoparts_test
+      DB_USER: autoparts
+      DB_PASSWORD: ci_password_2026
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --prefix server
+      - run: npm run test:coverage
+        working-directory: server
+      - name: Таблица покрытия в сводке запуска
+        if: always()
+        run: |
+          if [ -f server/coverage/coverage.txt ]; then
+            { echo "### Покрытие кода сервера"; echo '```'; cat server/coverage/coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-server
+          path: server/coverage
+
   build-web:
-    needs: [unit-tests, integration-tests]
+    needs: [unit-tests, integration-tests, coverage]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

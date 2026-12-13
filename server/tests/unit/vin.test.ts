@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { decodeModelYear, decodeVin, normalizeVin, validateVin, vinCheckDigit } from "../../src/domain/vin.js";
 
-// пример из ISO 3779, контрольная цифра X
+// Общеизвестный пример из описания алгоритма (ISO 3779 / 49 CFR 565): контрольная цифра X.
+// Эталон и помощник withCheck взяты из test_t26.py - тестов примера руководителя t26_autoparts.
 const KNOWN_GOOD = "1M8GDM9AXKP042788";
 const NOW = new Date("2026-10-25T12:00:00Z");
 const WMI = { YV2: "Volvo", YS2: "Scania", XTC: "KAMAZ" };
@@ -44,6 +45,12 @@ describe("формат VIN", () => {
   it("null и undefined не роняют проверку", () => {
     expect(validateVin(null).errors).toHaveLength(1);
     expect(validateVin(undefined).errors).toHaveLength(1);
+  });
+
+  it("VIN числом или объектом - понятная ошибка, а не исключение", () => {
+    expect(validateVin(1234567890123456)).toEqual({ vin: "", errors: ["ожидается строка из 17 символов, получено число"], warnings: [] });
+    expect(validateVin({ vin: "YV2RT40A1BB123456" }).errors).toEqual(["ожидается строка из 17 символов, получено объект"]);
+    expect(normalizeVin(42)).toBe("");
   });
 });
 

@@ -61,6 +61,25 @@ export interface OrderSummary {
   next: OrderStatus[];
 }
 
+/** Ответ на оформление: код доступа показывается покупателю один раз */
+export interface PlacedOrder {
+  id: number;
+  total: number;
+  accessCode: string;
+}
+
+/** Заказ глазами покупателя (по номеру и коду доступа) */
+export interface OrderDetails {
+  id: number;
+  status: OrderStatus;
+  vin: string | null;
+  createdAt: string;
+  customer: string;
+  phone: string;
+  email: string | null;
+  items: { partId: number; sku: string; name: string; qty: number; price: number }[];
+}
+
 export interface VinInfo {
   vin: string;
   errors: string[];
@@ -96,8 +115,10 @@ export function setToken(token: string) {
   }
 }
 
-async function request<T>(method: string, url: string, body?: unknown, raw = false): Promise<T> {
-  const headers: Record<string, string> = {};
+async function request<T>(
+  method: string, url: string, body?: unknown, raw = false, extra: Record<string, string> = {},
+): Promise<T> {
+  const headers: Record<string, string> = { ...extra };
   if (url.startsWith("/api/admin")) headers["x-admin-token"] = getToken();
   if (body !== undefined) headers["content-type"] = raw ? "text/csv" : "application/json";
   const res = await fetch(url, {
@@ -124,8 +145,9 @@ export const api = {
     request<Part[]>("GET", `/api/parts?${qs(f)}`),
   vin: (vin: string) => request<VinInfo>("GET", `/api/vin/${encodeURIComponent(vin)}`),
   placeOrder: (body: { customer: { name: string; phone: string; email?: string }; items: { partId: number; qty: number }[]; vin?: string }) =>
-    request<{ id: number; total: number }>("POST", "/api/orders", body),
-  order: (id: number) => request<{ id: number; status: OrderStatus; items: { sku: string; name: string; qty: number; price: number }[] }>("GET", `/api/orders/${id}`),
+    request<PlacedOrder>("POST", "/api/orders", body),
+  /** Код доступа передаётся заголовком, а не в адресе: адреса попадают в журналы сервера и историю браузера */
+  order: (id: number, code: string) => request<OrderDetails>("GET", `/api/orders/${id}`, undefined, false, { "x-order-code": code }),
 
   adminOrders: (status?: OrderStatus) => request<OrderSummary[]>("GET", `/api/admin/orders?${qs({ status })}`),
   setStatus: (id: number, status: OrderStatus) => request("PATCH", `/api/admin/orders/${id}`, { status }),
@@ -158,6 +180,10 @@ export async function downloadSummary(): Promise<void> {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+/** Сумма строк заказа в копейках, как на сервере: без ошибки округления чисел с плавающей точкой */
+export const sumKopecks = (rows: { price: number; qty: number }[]) =>
+  rows.reduce((s, r) => s + Math.round(r.price * 100) * r.qty, 0) / 100;
 
 export const rub = (n: number) =>
   new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 2 }).format(n);

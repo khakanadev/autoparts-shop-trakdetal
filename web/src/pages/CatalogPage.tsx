@@ -22,7 +22,8 @@ const Check = styled.label`
   white-space: nowrap;
 `;
 
-const num = (v: string | null) => (v ? Number(v) : undefined);
+// Фильтр из адресной строки: не число (например, ?year=abc) просто не применяется - сервер ответил бы 400
+const num = (v: string | null) => (v && /^\d{1,9}$/.test(v) ? Number(v) : undefined);
 
 export function CatalogPage() {
   // Фильтры хранятся в адресной строке: подборку можно отправить ссылкой

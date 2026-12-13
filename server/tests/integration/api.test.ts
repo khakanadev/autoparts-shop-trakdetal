@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../../src/api/app.js";
 import { settingsFromEnv } from "../../src/config.js";
 import { applySchema, createPool } from "../../src/db.js";
+import { hashAccessCode } from "../../src/domain/accessCode.js";
 
 const enabled = Boolean(process.env.DB_HOST);
 const TOKEN = "test-token";
@@ -22,6 +23,11 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
     (await pool.query<{ id: number }>("SELECT id FROM part WHERE sku = $1", [sku])).rows[0].id;
   const qty = async (sku: string) =>
     (await pool.query<{ qty: number }>("SELECT s.qty FROM stock s JOIN part p ON p.id = s.part_id WHERE p.sku = $1", [sku])).rows[0].qty;
+  /** Любая позиция, которой на складе хватит на несколько заказов */
+  const inStock = async () => (await pool.query<{ id: number }>(
+    "SELECT p.id FROM part p JOIN stock s ON s.part_id = p.id WHERE p.is_active AND s.qty >= 5 ORDER BY p.id LIMIT 1",
+  )).rows[0].id;
+  const auth = { "x-admin-token": TOKEN };
 
   beforeAll(async () => {
     process.env.LOG_SILENT = "1";
@@ -42,6 +48,7 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
     expect(r.rows[0].n).toBe(30);
   });
 
+  // Сценарий «колодки с 2012» - как test_find_by_make_model_year в примере руководителя t26_autoparts
   it("подбор по марке, модели и году учитывает диапазон применимости", async () => {
     const makes = (await request(app).get("/api/makes")).body as { id: number; name: string }[];
     const volvo = makes.find((m) => m.name === "Volvo")!;
@@ -86,6 +93,7 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
     expect(mv.rows).toEqual([{ delta: -2 }]);
   });
 
+  // То же, что test_order_is_all_or_nothing в примере t26_autoparts, но на настоящей PostgreSQL
   it("заказ - всё или ничего: при нехватке одной позиции другие не списываются", async () => {
     const a = await partId("FLT-VF-001");
     const b = await partId("ENG-MB-004"); // на складе 1
@@ -298,6 +306,165 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
       const r = await sync();
       expect(r.Изменения).toEqual([expect.objectContaining({
         Артикул: "TST-ADM-001", Наименование: "Датчик давления масла Bosch (MAN)", Остаток: 7, Марка: "MAN" })]);
+    });
+  });
+
+  describe("данные покупателя хранятся в заказе", () => {
+    const adminList = async () =>
+      (await request(app).get("/api/admin/orders").set(auth)).body as { id: number; customer: string; phone: string }[];
+
+    it("новый заказ с тем же телефоном не меняет имя и почту в прежнем заказе", async () => {
+      const partId = await inStock();
+      const first = await request(app).post("/api/orders").send({
+        customer: { name: "Иван Петров", phone: "+79005550101", email: "ivan@example.ru" }, items: [{ partId, qty: 1 }],
+      });
+      const second = await request(app).post("/api/orders").send({
+        customer: { name: "Чужое Имя", phone: "+7 (900) 555-01-01" }, items: [{ partId, qty: 1 }],
+      });
+      expect([first.status, second.status]).toEqual([201, 201]);
+
+      const list = await adminList();
+      expect(list.find((o) => o.id === first.body.id)).toMatchObject({ customer: "Иван Петров", phone: "+79005550101" });
+      expect(list.find((o) => o.id === second.body.id)).toMatchObject({ customer: "Чужое Имя", phone: "+79005550101" });
+      const saved = await pool.query(
+        "SELECT customer_name, customer_email FROM orders WHERE id = ANY($1) ORDER BY id", [[first.body.id, second.body.id]]);
+      expect(saved.rows).toEqual([
+        { customer_name: "Иван Петров", customer_email: "ivan@example.ru" },
+        { customer_name: "Чужое Имя", customer_email: null },
+      ]);
+      // карточку покупателя форма заказа тоже не переписывает
+      const card = await pool.query("SELECT name, email FROM customer WHERE phone = '+79005550101'");
+      expect(card.rows).toEqual([{ name: "Иван Петров", email: "ivan@example.ru" }]);
+    });
+
+    it("миграция переносит данные покупателя в заказы, оформленные до появления столбцов", async () => {
+      // заказ старой версии: столбцы уже есть, но не заполнены
+      await pool.query("ALTER TABLE orders ALTER COLUMN customer_name DROP NOT NULL, ALTER COLUMN customer_phone DROP NOT NULL");
+      const cust = (await pool.query<{ id: number }>(
+        "INSERT INTO customer (name, phone) VALUES ('ООО Старый', '+79005550202') RETURNING id")).rows[0].id;
+      const old = (await pool.query<{ id: number }>("INSERT INTO orders (customer_id) VALUES ($1) RETURNING id", [cust])).rows[0].id;
+
+      await applySchema(pool, false);
+
+      const r = await pool.query("SELECT customer_name, customer_phone FROM orders WHERE id = $1", [old]);
+      expect(r.rows).toEqual([{ customer_name: "ООО Старый", customer_phone: "+79005550202" }]);
+      const cols = await pool.query(
+        `SELECT column_name, is_nullable FROM information_schema.columns
+         WHERE table_name = 'orders' AND column_name IN ('customer_name', 'customer_phone') ORDER BY column_name`);
+      expect(cols.rows).toEqual([
+        { column_name: "customer_name", is_nullable: "NO" },
+        { column_name: "customer_phone", is_nullable: "NO" },
+      ]);
+    });
+  });
+
+  describe("просмотр заказа по коду доступа", () => {
+    const HIDDEN = { errors: ["заказ не найден или код доступа неверный"] };
+    const place = async (name: string, phone: string, qtyToBuy = 1) => {
+      const r = await request(app).post("/api/orders").send({
+        customer: { name, phone, email: "buyer@example.ru" }, items: [{ partId: await inStock(), qty: qtyToBuy }],
+      });
+      expect(r.status).toBe(201);
+      return r.body as { id: number; total: number; accessCode: string };
+    };
+    const missingId = async () => (await pool.query<{ n: number }>("SELECT max(id) + 1000 AS n FROM orders")).rows[0].n;
+
+    it("оформление выдаёт код доступа, с ним покупатель видит свой заказ; в базе только хеш", async () => {
+      const placed = await place("Анна Смирнова", "+79005550303");
+      expect(placed.accessCode).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/);
+
+      const own = await request(app).get(`/api/orders/${placed.id}`).set("x-order-code", placed.accessCode);
+      expect(own.status).toBe(200);
+      expect(own.body).toMatchObject({
+        id: placed.id, status: "new", customer: "Анна Смирнова", phone: "+79005550303", email: "buyer@example.ru",
+      });
+      expect(own.body.items).toHaveLength(1);
+      // код можно ввести строчными буквами и без дефисов
+      const typed = placed.accessCode.toLowerCase().replace(/-/g, "");
+      expect((await request(app).get(`/api/orders/${placed.id}`).set("x-order-code", typed)).status).toBe(200);
+
+      const row = await pool.query<{ hash: string; json: string }>(
+        "SELECT access_hash AS hash, row_to_json(o)::text AS json FROM orders o WHERE id = $1", [placed.id]);
+      expect(row.rows[0].hash).toBe(hashAccessCode(placed.accessCode));
+      expect(row.rows[0].json).not.toContain(placed.accessCode.replace(/-/g, ""));
+    });
+
+    it("доступ к чужому заказу: без кода, с чужим кодом и по несуществующему номеру - одинаковый 404", async () => {
+      const victim = await place("Пётр Васильев", "+79005550404");
+      const other = await place("Посторонний", "+79005550505");
+      const attempts = await Promise.all([
+        request(app).get(`/api/orders/${victim.id}`),
+        request(app).get(`/api/orders/${victim.id}`).set("x-order-code", other.accessCode),
+        request(app).get(`/api/orders/${await missingId()}`).set("x-order-code", other.accessCode),
+      ]);
+      for (const r of attempts) {
+        expect(r.status).toBe(404);
+        expect(r.body).toEqual(HIDDEN);
+        expect(r.text).not.toMatch(/Васильев|79005550404|buyer@/);
+      }
+      // своим кодом - только свой заказ
+      expect((await request(app).get(`/api/orders/${other.id}`).set("x-order-code", other.accessCode)).status).toBe(200);
+    });
+
+    it("права администратора: по токену - список и любой заказ без кода; без токена или с кодом вместо токена - 401", async () => {
+      const placed = await place("Ольга Кузнецова", "+79005550606", 2);
+      const list = await request(app).get("/api/admin/orders").set(auth);
+      expect(list.status).toBe(200);
+      expect(list.body.find((o: { id: number }) => o.id === placed.id))
+        .toMatchObject({ customer: "Ольга Кузнецова", phone: "+79005550606", units: 2 });
+
+      const one = await request(app).get(`/api/admin/orders/${placed.id}`).set(auth);
+      expect(one.status).toBe(200);
+      expect(one.body).toMatchObject({ id: placed.id, customer: "Ольга Кузнецова", status: "new", next: ["confirmed", "cancelled"] });
+      const patch = await request(app).patch(`/api/admin/orders/${placed.id}`).set(auth).send({ status: "confirmed" });
+      expect(patch.body).toEqual({ id: placed.id, status: "confirmed" });
+      expect((await request(app).get(`/api/admin/orders/${await missingId()}`).set(auth)).status).toBe(404);
+
+      const denied = await Promise.all([
+        request(app).get(`/api/admin/orders/${placed.id}`),
+        request(app).get(`/api/admin/orders/${placed.id}`).set("x-admin-token", placed.accessCode),
+        request(app).get("/api/admin/orders").set("x-order-code", placed.accessCode),
+        request(app).patch(`/api/admin/orders/${placed.id}`).set("x-order-code", placed.accessCode).send({ status: "cancelled" }),
+      ]);
+      expect(denied.map((r) => r.status)).toEqual([401, 401, 401, 401]);
+      expect((await request(app).get(`/api/admin/orders/${placed.id}`).set(auth)).body.status).toBe("confirmed");
+    });
+
+    it("заказ, оформленный до появления кодов, покупателю не открывается; администратор его видит", async () => {
+      const placed = await place("Сергей Орлов", "+79005550707");
+      await pool.query("UPDATE orders SET access_hash = NULL WHERE id = $1", [placed.id]);
+      const r = await request(app).get(`/api/orders/${placed.id}`).set("x-order-code", placed.accessCode);
+      expect(r.status).toBe(404);
+      expect(r.body).toEqual(HIDDEN);
+      expect((await request(app).get(`/api/admin/orders/${placed.id}`).set(auth)).body.customer).toBe("Сергей Орлов");
+    });
+  });
+
+  it("приход и корректировка остатка пишут журнал движения; уйти в минус нельзя", async () => {
+    const id = await partId("SUS-VF-001");
+    const before = await qty("SUS-VF-001");
+    const receipt = await request(app).post(`/api/admin/parts/${id}/stock`).set(auth).send({ delta: 5 });
+    expect(receipt.body).toEqual({ partId: id, qty: before + 5 });
+    const minus = await request(app).post(`/api/admin/parts/${id}/stock`).set(auth).send({ delta: -(before + 6), reason: "adjust" });
+    expect(minus.status).toBe(400);
+    expect(minus.body.errors).toEqual([`остаток не может стать отрицательным: сейчас ${before + 5}`]);
+    expect((await request(app).post("/api/admin/parts/2147483647/stock").set(auth).send({ delta: 1 })).status).toBe(404);
+    const journal = await request(app).get(`/api/admin/parts/${id}/movements`).set(auth);
+    expect(journal.body[0]).toMatchObject({ delta: 5, reason: "receipt", orderId: null });
+    expect(await qty("SUS-VF-001")).toBe(before + 5);
+  });
+
+  describe("проверка входных данных на реальной базе", () => {
+    it("номер на границе столбца INT: 2147483647 - «не найдено», 2147483648 - 400, а не ошибка базы", async () => {
+      expect((await request(app).get("/api/parts/2147483647")).status).toBe(404);
+      expect((await request(app).get("/api/parts/2147483648")).status).toBe(400);
+      expect((await request(app).get("/api/admin/orders/2147483647").set(auth)).status).toBe(404);
+      const r = await request(app).get("/api/orders/2147483647").set("x-order-code", "ABCD-EFGH-JKMN-PQRS");
+      expect(r.status).toBe(404);
+      // граничные значения фильтров помещаются в SMALLINT и просто ничего не находят
+      const parts = await request(app).get("/api/parts?makeId=32767&categoryId=32767&year=9999");
+      expect(parts.status).toBe(200);
+      expect(parts.body).toEqual([]);
     });
   });
 });
