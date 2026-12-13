@@ -15,7 +15,7 @@
 | Расчёт и правила | подбор по применимости, сумма заказа, переходы статусов, списание «всё или ничего» | `domain/order.ts`, `service/orders.ts` |
 | Хранение | PostgreSQL 16: каталог, применимость, остатки, заказы, журнал движения, отклонённые строки | `db/init.sql`, `db/seed.sql` |
 | Отчёт | продажи по категориям, остаток ниже минимума, популярные позиции, отклонённые строки; выгрузка сводки остатков в CSV | `repository/reports.ts`, `domain/summary.ts`, вкладка «Отчёты» |
-| Тесты | 119 тестов сервера на трёх уровнях (ядро, адаптеры, реальная база) и 7 тестов фронтенда | `server/tests`, `web/src/*.test.ts` |
+| Тесты | 198 тестов сервера на трёх уровнях (ядро, адаптеры, реальная база) и 11 тестов фронтенда; покрытие кода сервера с порогом в CI | `server/tests`, `web/src/*.test.ts` |
 
 ## Пример руководителя (t26_autoparts)
 
@@ -64,7 +64,8 @@ docker compose run --rm --no-deps api node dist/cli.js import --url http://suppl
 ## Тесты и линтер
 
 ```bash
-docker compose --profile test run --rm --build test   # все 119 тестов сервера, включая работу с PostgreSQL
+docker compose --profile test run --rm --build test   # все 198 тестов сервера, включая работу с PostgreSQL
+docker compose --profile test run --rm --build test npm run test:coverage   # те же тесты с замером покрытия
 npm --prefix server ci && npm --prefix server run test:unit   # без Docker, только ядро
 npm --prefix web ci && npm --prefix web test
 npm --prefix server run lint && npm --prefix web run lint
@@ -76,14 +77,34 @@ npm --prefix server run lint && npm --prefix web run lint
 (она создаётся скриптом `db/test_db.sql`); рабочая база `autoparts` не затрагивается.
 
 На GitHub те же проверки выполняет GitHub Actions (`.github/workflows/ci.yml`) при каждом push в main и в
-pull request: lint → тесты (юнит и интеграционные с сервисом PostgreSQL) → сборка интерфейса.
+pull request: lint → тесты (юнит и интеграционные с сервисом PostgreSQL) и покрытие → сборка интерфейса.
+
+### Покрытие кода
+
+Покрытие измеряет `@vitest/coverage-v8` по всему коду сервера (`server/src`), включая точки входа `server.ts` и
+`cli.ts`, которые тестами не вызываются. Команда `npm run test:coverage` в `server/` (нужна база `autoparts_test`:
+без неё интеграционные тесты пропускаются и покрытие не дотягивает до порога) печатает таблицу по файлам и
+сохраняет отчёты в `server/coverage/`: `coverage.txt`, HTML (`index.html`) и `coverage-summary.json`.
+
+Порог задан в `server/vitest.config.ts` примерно на два пункта ниже фактического значения при его введении
+(Node.js 22, как в CI; на других версиях Node.js V8 считает чуть иначе):
+
+| Показатель | Факт | Порог |
+|---|---|---|
+| Операторы (statements) | 89,2 % | 87 % |
+| Ветви (branches) | 88,2 % | 86 % |
+| Функции (functions) | 94,9 % | 93 % |
+| Строки (lines) | 89,2 % | 87 % |
+
+В GitHub Actions покрытие считает отдельное задание `coverage` (с сервисом PostgreSQL): если значение ниже порога,
+конвейер красный. HTML-отчёт сохраняется как артефакт `coverage-server`, таблица по файлам — в сводке запуска.
 
 ### Уровни тестов
 
 | Уровень | Что проверяет | Чем подменяются внешние части | Файлы |
 |---|---|---|---|
-| 1. Ядро | правила VIN, заказа, прайс-листа, сводки; сервис загрузки | `InMemoryPriceStore`, время — параметр `now` | `tests/unit/vin, order, priceList, card, summary, importService` |
-| 2. Адаптеры | HTTP API, клиент поставщика | заглушка пула соединений, заглушки `fetch` и `sleep` | `tests/unit/apiAdapter, supplierClient` |
+| 1. Ядро | правила VIN, заказа, прайс-листа, сводки; код доступа к заказу; проверка входных данных; сервис загрузки | `InMemoryPriceStore`, время — параметр `now` | `tests/unit/vin, order, priceList, card, summary, accessCode, input, importService` |
+| 2. Адаптеры | HTTP API (неверные данные отсекаются до базы, заказ без кода не читается), клиент поставщика | заглушка пула соединений, заглушки `fetch` и `sleep` | `tests/unit/apiAdapter, supplierClient` |
 | 3. Настоящие системы | SQL, транзакции, блокировки | ничем — база `autoparts_test` | `tests/integration/api.test.ts` |
 
 ## Библиотеки
@@ -97,6 +118,7 @@ pull request: lint → тесты (юнит и интеграционные с �
 | styled-components | 6.1.13 | стили и тема | `web/src` |
 | vite | 5.4.11 | сборка интерфейса | `web/vite.config.ts` |
 | vitest, supertest | 2.1.8, 7.0.0 | тесты | `tests/` |
+| @vitest/coverage-v8 | 2.1.8 | замер покрытия кода тестами | `server/vitest.config.ts` |
 | eslint, typescript-eslint | 9.15.0, 8.15.0 | линтер | `eslint.config.js` |
 
 HTTP-клиент поставщика использует встроенный в Node.js `fetch` (сторонняя библиотека не нужна).

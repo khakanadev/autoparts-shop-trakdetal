@@ -443,6 +443,20 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
     });
   });
 
+  it("приход и корректировка остатка пишут журнал движения; уйти в минус нельзя", async () => {
+    const id = await partId("SUS-VF-001");
+    const before = await qty("SUS-VF-001");
+    const receipt = await request(app).post(`/api/admin/parts/${id}/stock`).set(auth).send({ delta: 5 });
+    expect(receipt.body).toEqual({ partId: id, qty: before + 5 });
+    const minus = await request(app).post(`/api/admin/parts/${id}/stock`).set(auth).send({ delta: -(before + 6), reason: "adjust" });
+    expect(minus.status).toBe(400);
+    expect(minus.body.errors).toEqual([`остаток не может стать отрицательным: сейчас ${before + 5}`]);
+    expect((await request(app).post("/api/admin/parts/2147483647/stock").set(auth).send({ delta: 1 })).status).toBe(404);
+    const journal = await request(app).get(`/api/admin/parts/${id}/movements`).set(auth);
+    expect(journal.body[0]).toMatchObject({ delta: 5, reason: "receipt", orderId: null });
+    expect(await qty("SUS-VF-001")).toBe(before + 5);
+  });
+
   describe("проверка входных данных на реальной базе", () => {
     it("номер на границе столбца INT: 2147483647 - «не найдено», 2147483648 - 400, а не ошибка базы", async () => {
       expect((await request(app).get("/api/parts/2147483647")).status).toBe(404);
