@@ -28,6 +28,17 @@ describe("HTTP API без базы", () => {
 
   it("раздел администратора без токена - 401", async () => {
     expect((await request(app).get("/api/admin/export")).status).toBe(401);
+    expect((await request(app).get("/api/admin/orders/1")).status).toBe(401);
+  });
+
+  it("заказ без кода доступа - 404, персональные данные даже не читаются из базы", async () => {
+    for (const code of [undefined, "", "123", "ABCD-EFGH-JKMN-PQRU"]) {
+      const r = code === undefined
+        ? await request(app).get("/api/orders/1")
+        : await request(app).get("/api/orders/1").set("x-order-code", code);
+      expect(r.status).toBe(404);
+      expect(r.body).toEqual({ errors: ["заказ не найден или код доступа неверный"] });
+    }
   });
 
   it("испорченный JSON - 400, а не 500", async () => {

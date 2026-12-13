@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../../src/api/app.js";
 import { settingsFromEnv } from "../../src/config.js";
 import { applySchema, createPool } from "../../src/db.js";
+import { hashAccessCode } from "../../src/domain/accessCode.js";
 
 const enabled = Boolean(process.env.DB_HOST);
 const TOKEN = "test-token";
@@ -24,6 +25,11 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
     (await pool.query<{ id: number }>("SELECT id FROM part WHERE sku = $1", [sku])).rows[0].id;
   const qty = async (sku: string) =>
     (await pool.query<{ qty: number }>("SELECT s.qty FROM stock s JOIN part p ON p.id = s.part_id WHERE p.sku = $1", [sku])).rows[0].qty;
+  /** Любая позиция, которой на складе хватит на несколько заказов */
+  const inStock = async () => (await pool.query<{ id: number }>(
+    "SELECT p.id FROM part p JOIN stock s ON s.part_id = p.id WHERE p.is_active AND s.qty >= 5 ORDER BY p.id LIMIT 1",
+  )).rows[0].id;
+  const auth = { "x-admin-token": TOKEN };
 
   beforeAll(async () => {
     process.env.LOG_SILENT = "1";
@@ -305,11 +311,6 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
   });
 
   describe("данные покупателя хранятся в заказе", () => {
-    const auth = { "x-admin-token": TOKEN };
-    /** Любая позиция, которой на складе хватит на несколько заказов */
-    const inStock = async () => (await pool.query<{ id: number }>(
-      "SELECT p.id FROM part p JOIN stock s ON s.part_id = p.id WHERE p.is_active AND s.qty >= 5 ORDER BY p.id LIMIT 1",
-    )).rows[0].id;
     const adminList = async () =>
       (await request(app).get("/api/admin/orders").set(auth)).body as { id: number; customer: string; phone: string }[];
 
@@ -355,6 +356,88 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
         { column_name: "customer_name", is_nullable: "NO" },
         { column_name: "customer_phone", is_nullable: "NO" },
       ]);
+    });
+  });
+
+  describe("просмотр заказа по коду доступа", () => {
+    const HIDDEN = { errors: ["заказ не найден или код доступа неверный"] };
+    const place = async (name: string, phone: string, qtyToBuy = 1) => {
+      const r = await request(app).post("/api/orders").send({
+        customer: { name, phone, email: "buyer@example.ru" }, items: [{ partId: await inStock(), qty: qtyToBuy }],
+      });
+      expect(r.status).toBe(201);
+      return r.body as { id: number; total: number; accessCode: string };
+    };
+    const missingId = async () => (await pool.query<{ n: number }>("SELECT max(id) + 1000 AS n FROM orders")).rows[0].n;
+
+    it("оформление выдаёт код доступа, с ним покупатель видит свой заказ; в базе только хеш", async () => {
+      const placed = await place("Анна Смирнова", "+79005550303");
+      expect(placed.accessCode).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/);
+
+      const own = await request(app).get(`/api/orders/${placed.id}`).set("x-order-code", placed.accessCode);
+      expect(own.status).toBe(200);
+      expect(own.body).toMatchObject({
+        id: placed.id, status: "new", customer: "Анна Смирнова", phone: "+79005550303", email: "buyer@example.ru",
+      });
+      expect(own.body.items).toHaveLength(1);
+      // код можно ввести строчными буквами и без дефисов
+      const typed = placed.accessCode.toLowerCase().replace(/-/g, "");
+      expect((await request(app).get(`/api/orders/${placed.id}`).set("x-order-code", typed)).status).toBe(200);
+
+      const row = await pool.query<{ hash: string; json: string }>(
+        "SELECT access_hash AS hash, row_to_json(o)::text AS json FROM orders o WHERE id = $1", [placed.id]);
+      expect(row.rows[0].hash).toBe(hashAccessCode(placed.accessCode));
+      expect(row.rows[0].json).not.toContain(placed.accessCode.replace(/-/g, ""));
+    });
+
+    it("доступ к чужому заказу: без кода, с чужим кодом и по несуществующему номеру - одинаковый 404", async () => {
+      const victim = await place("Пётр Васильев", "+79005550404");
+      const other = await place("Посторонний", "+79005550505");
+      const attempts = await Promise.all([
+        request(app).get(`/api/orders/${victim.id}`),
+        request(app).get(`/api/orders/${victim.id}`).set("x-order-code", other.accessCode),
+        request(app).get(`/api/orders/${await missingId()}`).set("x-order-code", other.accessCode),
+      ]);
+      for (const r of attempts) {
+        expect(r.status).toBe(404);
+        expect(r.body).toEqual(HIDDEN);
+        expect(r.text).not.toMatch(/Васильев|79005550404|buyer@/);
+      }
+      // своим кодом - только свой заказ
+      expect((await request(app).get(`/api/orders/${other.id}`).set("x-order-code", other.accessCode)).status).toBe(200);
+    });
+
+    it("права администратора: по токену - список и любой заказ без кода; без токена или с кодом вместо токена - 401", async () => {
+      const placed = await place("Ольга Кузнецова", "+79005550606", 2);
+      const list = await request(app).get("/api/admin/orders").set(auth);
+      expect(list.status).toBe(200);
+      expect(list.body.find((o: { id: number }) => o.id === placed.id))
+        .toMatchObject({ customer: "Ольга Кузнецова", phone: "+79005550606", units: 2 });
+
+      const one = await request(app).get(`/api/admin/orders/${placed.id}`).set(auth);
+      expect(one.status).toBe(200);
+      expect(one.body).toMatchObject({ id: placed.id, customer: "Ольга Кузнецова", status: "new", next: ["confirmed", "cancelled"] });
+      const patch = await request(app).patch(`/api/admin/orders/${placed.id}`).set(auth).send({ status: "confirmed" });
+      expect(patch.body).toEqual({ id: placed.id, status: "confirmed" });
+      expect((await request(app).get(`/api/admin/orders/${await missingId()}`).set(auth)).status).toBe(404);
+
+      const denied = await Promise.all([
+        request(app).get(`/api/admin/orders/${placed.id}`),
+        request(app).get(`/api/admin/orders/${placed.id}`).set("x-admin-token", placed.accessCode),
+        request(app).get("/api/admin/orders").set("x-order-code", placed.accessCode),
+        request(app).patch(`/api/admin/orders/${placed.id}`).set("x-order-code", placed.accessCode).send({ status: "cancelled" }),
+      ]);
+      expect(denied.map((r) => r.status)).toEqual([401, 401, 401, 401]);
+      expect((await request(app).get(`/api/admin/orders/${placed.id}`).set(auth)).body.status).toBe("confirmed");
+    });
+
+    it("заказ, оформленный до появления кодов, покупателю не открывается; администратор его видит", async () => {
+      const placed = await place("Сергей Орлов", "+79005550707");
+      await pool.query("UPDATE orders SET access_hash = NULL WHERE id = $1", [placed.id]);
+      const r = await request(app).get(`/api/orders/${placed.id}`).set("x-order-code", placed.accessCode);
+      expect(r.status).toBe(404);
+      expect(r.body).toEqual(HIDDEN);
+      expect((await request(app).get(`/api/admin/orders/${placed.id}`).set(auth)).body.customer).toBe("Сергей Орлов");
     });
   });
 });

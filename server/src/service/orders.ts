@@ -1,6 +1,7 @@
 // Сценарии заказа. Списание остатков и создание заказа выполняются в одной транзакции:
 // при нехватке любой позиции не меняется ничего ("всё или ничего").
 import type { Pool, PoolClient } from "pg";
+import { newAccessCode, normalizeAccessCode, verifyAccessCode } from "../domain/accessCode.js";
 import {
   checkStock, canTransition, normalizePhone, orderTotal, returnsStock, validateOrderRequest,
   type OrderRequest, type OrderStatus, type StockInfo,
@@ -31,6 +32,8 @@ export async function inTransaction<T>(pool: Pool, fn: (c: PoolClient) => Promis
 export interface PlacedOrder {
   id: number;
   total: number;
+  /** Код доступа к заказу: показывается покупателю один раз, в базе остаётся только его хеш */
+  accessCode: string;
 }
 
 export async function placeOrder(pool: Pool, req: OrderRequest): Promise<PlacedOrder> {
@@ -69,10 +72,11 @@ export async function placeOrder(pool: Pool, req: OrderRequest): Promise<PlacedO
        RETURNING id`,
       [name, phone, email],
     );
+    const access = newAccessCode();
     const order = await c.query<{ id: number }>(
-      `INSERT INTO orders (customer_id, vin, customer_name, customer_phone, customer_email)
-       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [cust.rows[0].id, vin, name, phone, email],
+      `INSERT INTO orders (customer_id, vin, customer_name, customer_phone, customer_email, access_hash)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [cust.rows[0].id, vin, name, phone, email, access.hash],
     );
     const orderId = order.rows[0].id;
     for (const line of req.items) {
@@ -83,7 +87,7 @@ export async function placeOrder(pool: Pool, req: OrderRequest): Promise<PlacedO
       await c.query("INSERT INTO stock_movement (part_id, delta, reason, order_id) VALUES ($1, $2, 'order', $3)",
         [line.partId, -line.qty, orderId]);
     }
-    return { id: orderId, total: orderTotal(req.items, stock) };
+    return { id: orderId, total: orderTotal(req.items, stock), accessCode: access.code };
   });
 }
 
@@ -134,6 +138,19 @@ export async function listOrders(pool: Pool, status?: OrderStatus) {
   return r.rows;
 }
 
+/**
+ * Заказ для покупателя - только с верным кодом доступа. Без кода, с чужим кодом и для несуществующего
+ * номера результат одинаковый (null), поэтому перебором номеров нельзя узнать даже то, что заказ есть.
+ * Персональные данные читаются из базы только после проверки кода.
+ */
+export async function getOrderByCode(pool: Pool, id: number, code: unknown) {
+  if (normalizeAccessCode(code) === null) return null;
+  const r = await pool.query<{ hash: string | null }>("SELECT access_hash AS hash FROM orders WHERE id = $1", [id]);
+  if (!verifyAccessCode(code, r.rows[0]?.hash)) return null;
+  return getOrder(pool, id);
+}
+
+/** Заказ целиком, без проверки кода: для администратора и для внутренних сценариев. */
 export async function getOrder(pool: Pool, id: number) {
   const o = await pool.query(
     `SELECT o.id, o.status, o.vin, o.created_at AS "createdAt",

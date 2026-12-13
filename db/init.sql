@@ -134,6 +134,11 @@ WHERE c.id = o.customer_id AND o.customer_name IS NULL;
 ALTER TABLE orders ALTER COLUMN customer_name SET NOT NULL;
 ALTER TABLE orders ALTER COLUMN customer_phone SET NOT NULL;
 
+-- Код доступа к заказу: покупатель получает его при оформлении и предъявляет при просмотре заказа.
+-- Хранится только SHA-256 кода. У заказов, оформленных до появления кодов, значение NULL:
+-- такие заказы покупателю не показываются, их видит только администратор.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS access_hash TEXT CHECK (access_hash ~ '^[0-9a-f]{64}$');
+
 CREATE INDEX IF NOT EXISTS ix_part_category ON part (category_id) WHERE is_active;
 CREATE INDEX IF NOT EXISTS ix_part_name ON part (lower(name));
 CREATE INDEX IF NOT EXISTS ix_fitment_model ON fitment (model_id);

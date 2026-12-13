@@ -10,7 +10,9 @@ import { PgPriceStore } from "../repository/priceStore.js";
 import { importPriceList } from "../service/importPrices.js";
 import { ackFromOneC, oneCStatus, syncFromOneC } from "../service/oneCSync.js";
 import { createPart, editPart } from "../service/parts.js";
-import { DomainError, adjustStock, changeStatus, getOrder, listOrders, placeOrder } from "../service/orders.js";
+import {
+  DomainError, adjustStock, changeStatus, getOrder, getOrderByCode, listOrders, placeOrder,
+} from "../service/orders.js";
 import { log } from "../log.js";
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -24,6 +26,9 @@ const int = (v: unknown): number | undefined => {
 };
 
 const STATUSES = Object.keys(STATUS_TITLES) as OrderStatus[];
+
+/** Один и тот же ответ для чужого и несуществующего заказа: по нему нельзя узнать, что заказ есть. */
+const ORDER_HIDDEN = "заказ не найден или код доступа неверный";
 
 export function createApp(pool: Pool, adminToken: string) {
   const app = express();
@@ -82,17 +87,25 @@ export function createApp(pool: Pool, adminToken: string) {
     res.status(201).json(order);
   }));
 
+  // Покупатель открывает заказ только с кодом доступа, выданным при оформлении (заголовок X-Order-Code).
+  // Без кода, с чужим кодом и для несуществующего номера - одинаковый ответ 404 без персональных данных.
   app.get("/api/orders/:id", wrap(async (req, res) => {
-    const order = await getOrder(pool, Number(req.params.id));
-    if (!order) return res.status(404).json({ errors: ["заказ не найден"] });
+    const order = await getOrderByCode(pool, Number(req.params.id), req.header("x-order-code"));
+    if (!order) return res.status(404).json({ errors: [ORDER_HIDDEN] });
     res.json({ ...order, next: allowedTransitions(order.status) });
   }));
 
-  // --- Администрирование ---
+  // --- Администрирование: всё по токену X-Admin-Token, код покупателя администратору не нужен ---
   app.get("/api/admin/orders", requireAdmin, wrap(async (req, res) => {
     const status = STATUSES.includes(req.query.status as OrderStatus) ? (req.query.status as OrderStatus) : undefined;
     const rows = await listOrders(pool, status);
     res.json(rows.map((o) => ({ ...o, next: allowedTransitions(o.status) })));
+  }));
+
+  app.get("/api/admin/orders/:id", requireAdmin, wrap(async (req, res) => {
+    const order = await getOrder(pool, Number(req.params.id));
+    if (!order) return res.status(404).json({ errors: ["заказ не найден"] });
+    res.json({ ...order, next: allowedTransitions(order.status) });
   }));
 
   app.patch("/api/admin/orders/:id", requireAdmin, wrap(async (req, res) => {
