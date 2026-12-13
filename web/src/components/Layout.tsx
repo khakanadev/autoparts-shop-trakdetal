@@ -65,6 +65,7 @@ export function Layout() {
           <Nav>
             <NavLink to="/" end>Каталог</NavLink>
             <NavLink to="/vin">Подбор по VIN</NavLink>
+            <NavLink to="/order">Мой заказ</NavLink>
             <NavLink to="/admin">Управление</NavLink>
           </Nav>
           <CartLink to="/cart">Корзина · {count}</CartLink>

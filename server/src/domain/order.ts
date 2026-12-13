@@ -1,4 +1,6 @@
 // Правила заказа: проверка запроса, остатков, расчёт суммы и переходы статусов.
+import { INT_MAX, isIntIn, isRecord, shown, typeName } from "./input.js";
+import { validateVin } from "./vin.js";
 
 export type OrderStatus = "new" | "confirmed" | "shipped" | "completed" | "cancelled";
 
@@ -20,6 +22,9 @@ const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 
 export const MAX_QTY_PER_LINE = 100;
 export const MAX_LINES = 50;
+export const MAX_NAME = 200;
+/** Наибольшая длина адреса электронной почты по RFC 5321 */
+export const MAX_EMAIL = 254;
 
 export interface OrderLine {
   partId: number;
@@ -54,28 +59,83 @@ export function normalizePhone(phone: string): string {
   return phone.replace(/[\s()-]/g, "");
 }
 
-export function validateOrderRequest(req: OrderRequest): string[] {
+/** Текстовое поле: нет значения - "", строка - без пробелов по краям, другой тип - ошибка и null. */
+function textField(v: unknown, what: string, errors: string[]): string | null {
+  if (v === undefined || v === null) return "";
+  if (typeof v === "string") return v.trim();
+  errors.push(`${what}: ожидается текст, получено ${typeName(v)}`);
+  return null;
+}
+
+/**
+ * Разбирает запрос на заказ в том виде, как он пришёл по HTTP: типы полей не гарантированы, поэтому
+ * каждое поле сначала проверяется на тип (имя числом, VIN числом, позиция null - понятная ошибка,
+ * а не исключение и ответ 500). Возвращает все ошибки сразу; без ошибок - заказ с нормализованными
+ * данными: имя без пробелов по краям, телефон только из цифр и «+», VIN без пробелов и дефисов.
+ */
+export function parseOrderRequest(input: unknown): { order?: OrderRequest; errors: string[] } {
   const errors: string[] = [];
-  const c = req.customer;
-  if (!c || !c.name || c.name.trim().length < 2) errors.push("укажите имя покупателя");
-  if (!c || !PHONE.test(normalizePhone(c.phone ?? ""))) errors.push("телефон: от 10 до 15 цифр");
-  if (c?.email && !EMAIL.test(c.email)) errors.push("некорректный адрес электронной почты");
+  const req = isRecord(input) ? input : {};
+
+  let name: string | null = null;
+  let phone: string | null = null;
+  let email: string | null = null;
+  if (req.customer !== undefined && req.customer !== null && !isRecord(req.customer)) {
+    errors.push(`покупатель: ожидается объект { name, phone, email }, получено ${typeName(req.customer)}`);
+  } else {
+    const c = isRecord(req.customer) ? req.customer : {};
+    name = textField(c.name, "имя покупателя", errors);
+    if (name !== null && name.length < 2) errors.push("укажите имя покупателя");
+    else if (name !== null && name.length > MAX_NAME) errors.push(`имя покупателя: не длиннее ${MAX_NAME} символов`);
+    const rawPhone = textField(c.phone, "телефон", errors);
+    phone = rawPhone === null ? null : normalizePhone(rawPhone);
+    if (phone !== null && !PHONE.test(phone)) errors.push("телефон: от 10 до 15 цифр");
+    email = textField(c.email, "электронная почта", errors);
+    if (email && !EMAIL.test(email)) errors.push("некорректный адрес электронной почты");
+    else if (email && email.length > MAX_EMAIL) errors.push(`адрес электронной почты: не длиннее ${MAX_EMAIL} символов`);
+  }
+
+  const items: OrderLine[] = [];
   if (!Array.isArray(req.items) || req.items.length === 0) {
     errors.push("заказ не содержит позиций");
-    return errors;
+  } else if (req.items.length > MAX_LINES) {
+    errors.push(`в заказе не более ${MAX_LINES} позиций`);
+  } else {
+    const seen = new Set<number>();
+    req.items.forEach((line: unknown, i) => {
+      const row = `строка ${i + 1} заказа`;
+      if (!isRecord(line)) {
+        errors.push(`${row}: ожидается объект { partId, qty }, получено ${typeName(line)}`);
+        return;
+      }
+      const { partId, qty } = line;
+      const idOk = isIntIn(partId, 1, INT_MAX);
+      if (partId === undefined || partId === null) errors.push(`${row}: не указан номер товара partId`);
+      else if (!idOk) errors.push(`${row}: номер товара partId - целое число от 1 до ${INT_MAX}, получено ${shown(partId)}`);
+      const label = idOk ? `позиция ${partId}` : row;
+      if (!isIntIn(qty, 1, Number.MAX_SAFE_INTEGER)) errors.push(`${label}: количество должно быть целым положительным`);
+      else if (qty > MAX_QTY_PER_LINE) errors.push(`${label}: не более ${MAX_QTY_PER_LINE} шт. в одной строке`);
+      if (!idOk) return;
+      if (seen.has(partId)) errors.push(`позиция ${partId} указана дважды`);
+      seen.add(partId);
+      if (isIntIn(qty, 1, MAX_QTY_PER_LINE)) items.push({ partId, qty });
+    });
   }
-  if (req.items.length > MAX_LINES) errors.push(`в заказе не более ${MAX_LINES} позиций`);
-  const seen = new Set<number>();
-  for (const line of req.items) {
-    if (!Number.isInteger(line.qty) || line.qty <= 0) {
-      errors.push(`позиция ${line.partId}: количество должно быть целым положительным`);
-    } else if (line.qty > MAX_QTY_PER_LINE) {
-      errors.push(`позиция ${line.partId}: не более ${MAX_QTY_PER_LINE} шт. в одной строке`);
-    }
-    if (seen.has(line.partId)) errors.push(`позиция ${line.partId} указана дважды`);
-    seen.add(line.partId);
+
+  let vin: string | null = null;
+  if (req.vin !== undefined && req.vin !== null && req.vin !== "") {
+    const check = validateVin(req.vin);
+    errors.push(...check.errors.map((e) => `VIN: ${e}`));
+    vin = check.vin;
   }
-  return errors;
+
+  if (errors.length || name === null || phone === null) return { errors };
+  return { errors, order: { customer: { name, phone, email: email || null }, items, vin } };
+}
+
+/** Только список ошибок запроса на заказ (пустой - запрос корректен). */
+export function validateOrderRequest(input: unknown): string[] {
+  return parseOrderRequest(input).errors;
 }
 
 /** Проверяет, что каждую позицию можно продать. Пустой список - можно оформлять. */

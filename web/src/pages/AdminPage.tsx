@@ -6,7 +6,7 @@ import {
 } from "../api/client";
 import { stockBadge } from "../components/PartCard";
 import {
-  Alert, Badge, Button, Card, Errors, Grid, Input, Label, Muted, Page, Row, Select, Table, TableWrap, TextArea,
+  Alert, Badge, Button, Card, Errors, Grid, Input, Label, Muted, Page, Row, Select, StatusBadge, Table, TableWrap, TextArea,
 } from "../components/ui";
 
 const Tabs = styled.div`
@@ -40,10 +40,6 @@ const Two = styled.div`
 `;
 
 const errorsOf = (e: unknown) => (e instanceof ApiError ? e.errors : [String(e)]);
-
-const STATUS_TONE: Record<OrderStatus, "ok" | "warn" | "danger" | "neutral"> = {
-  new: "warn", confirmed: "neutral", shipped: "neutral", completed: "ok", cancelled: "danger",
-};
 
 const ACTION_TITLES: Record<OrderStatus, string> = {
   new: "", confirmed: "Подтвердить", shipped: "Отгрузить", completed: "Выполнен", cancelled: "Отменить",
@@ -94,7 +90,7 @@ function OrdersTab() {
                 <td><Muted>{o.vin ?? "—"}</Muted></td>
                 <td className="num">{o.units}</td>
                 <td className="num">{rub(o.total)}</td>
-                <td><Badge $tone={STATUS_TONE[o.status]}>{STATUS_TITLES[o.status]}</Badge></td>
+                <td><StatusBadge status={o.status} /></td>
                 <td>
                   <Row $wrap>
                     {o.next.map((to) => (
