@@ -1,4 +1,5 @@
 // Проверка и расшифровка VIN по ISO 3779. Чистые функции: ничего не знают о базе и сети.
+import { typeName } from "./input.js";
 
 const VIN_CHARS = /^[0-9A-HJ-NPR-Z]{17}$/; // без I, O, Q
 const ALLOWED = "0123456789ABCDEFGHJKLMNPRSTUVWXYZ";
@@ -29,8 +30,8 @@ export interface DecodedVin {
   serial: string;
 }
 
-export function normalizeVin(raw: string | null | undefined): string {
-  return (raw ?? "").replace(/[\s-]/g, "").toUpperCase();
+export function normalizeVin(raw: unknown): string {
+  return typeof raw === "string" ? raw.replace(/[\s-]/g, "").toUpperCase() : "";
 }
 
 export function vinCheckDigit(vin: string): string {
@@ -49,9 +50,14 @@ export function vinCheckDigit(vin: string): string {
  * предупреждение: в Северной Америке она обязательна, а европейские изготовители
  * грузовиков (Volvo, Scania, MAN) её часто не соблюдают.
  */
-export function validateVin(raw: string | null | undefined): VinCheck {
+export function validateVin(raw: unknown): VinCheck {
   const vin = normalizeVin(raw);
   const result: VinCheck = { vin, errors: [], warnings: [] };
+  if (raw !== undefined && raw !== null && typeof raw !== "string") {
+    // VIN числом (12345678901234567) или объектом: это ошибка запроса, а не повод для ответа 500
+    result.errors.push(`ожидается строка из 17 символов, получено ${typeName(raw)}`);
+    return result;
+  }
   if (vin.length !== 17) {
     result.errors.push(`VIN должен содержать 17 символов, получено ${vin.length}`);
     return result;

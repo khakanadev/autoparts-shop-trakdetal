@@ -2,6 +2,7 @@
 // хеш карточки перестанет совпадать с последним согласованным.
 import type { Pool } from "pg";
 import { validateCard, type CardInput } from "../domain/card.js";
+import { MAX_QTY } from "../domain/input.js";
 import { loadDirectory } from "../repository/catalog.js";
 import { saveCard } from "../repository/cards.js";
 import { DomainError, inTransaction } from "./orders.js";
@@ -12,10 +13,11 @@ export interface PartForm extends Omit<CardInput, "active"> {
   minQty?: unknown;
 }
 
+/** Остаток из формы: поле ввода присылает строку, поэтому число из строки допускается. */
 const intOrUndefined = (v: unknown, what: string, errors: string[]) => {
   if (v === undefined || v === null || v === "") return undefined;
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < 0) errors.push(`${what} - целое не меньше 0`);
+  const n = typeof v === "number" || typeof v === "string" ? Number(v) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > MAX_QTY) errors.push(`${what} - целое число от 0 до ${MAX_QTY}`);
   return n;
 };
 

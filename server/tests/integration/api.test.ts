@@ -440,4 +440,18 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
       expect((await request(app).get(`/api/admin/orders/${placed.id}`).set(auth)).body.customer).toBe("Сергей Орлов");
     });
   });
+
+  describe("проверка входных данных на реальной базе", () => {
+    it("номер на границе столбца INT: 2147483647 - «не найдено», 2147483648 - 400, а не ошибка базы", async () => {
+      expect((await request(app).get("/api/parts/2147483647")).status).toBe(404);
+      expect((await request(app).get("/api/parts/2147483648")).status).toBe(400);
+      expect((await request(app).get("/api/admin/orders/2147483647").set(auth)).status).toBe(404);
+      const r = await request(app).get("/api/orders/2147483647").set("x-order-code", "ABCD-EFGH-JKMN-PQRS");
+      expect(r.status).toBe(404);
+      // граничные значения фильтров помещаются в SMALLINT и просто ничего не находят
+      const parts = await request(app).get("/api/parts?makeId=32767&categoryId=32767&year=9999");
+      expect(parts.status).toBe(200);
+      expect(parts.body).toEqual([]);
+    });
+  });
 });

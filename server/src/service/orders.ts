@@ -2,11 +2,10 @@
 // при нехватке любой позиции не меняется ничего ("всё или ничего").
 import type { Pool, PoolClient } from "pg";
 import { newAccessCode, normalizeAccessCode, verifyAccessCode } from "../domain/accessCode.js";
+import { MAX_QTY } from "../domain/input.js";
 import {
-  checkStock, canTransition, normalizePhone, orderTotal, returnsStock, validateOrderRequest,
-  type OrderRequest, type OrderStatus, type StockInfo,
+  checkStock, canTransition, orderTotal, parseOrderRequest, returnsStock, type OrderStatus, type StockInfo,
 } from "../domain/order.js";
-import { normalizeVin, validateVin } from "../domain/vin.js";
 
 export class DomainError extends Error {
   constructor(public readonly errors: string[], public readonly status = 400) {
@@ -36,15 +35,10 @@ export interface PlacedOrder {
   accessCode: string;
 }
 
-export async function placeOrder(pool: Pool, req: OrderRequest): Promise<PlacedOrder> {
-  const errors = validateOrderRequest(req);
-  let vin: string | null = null;
-  if (req.vin) {
-    const check = validateVin(req.vin);
-    if (check.errors.length) errors.push(...check.errors.map((e) => `VIN: ${e}`));
-    vin = normalizeVin(req.vin);
-  }
-  if (errors.length) throw new DomainError(errors);
+/** Оформление заказа. input - тело запроса как есть: типы и значения проверяет parseOrderRequest. */
+export async function placeOrder(pool: Pool, input: unknown): Promise<PlacedOrder> {
+  const { order: req, errors } = parseOrderRequest(input);
+  if (!req) throw new DomainError(errors);
 
   return inTransaction(pool, async (c) => {
     // FOR UPDATE блокирует строки остатков до конца транзакции: два покупателя
@@ -63,9 +57,8 @@ export async function placeOrder(pool: Pool, req: OrderRequest): Promise<PlacedO
     // Карточка покупателя находится по телефону и из формы заказа не меняется: иначе любой, кто знает
     // чужой номер, переписал бы имя во всех заказах этого покупателя. Имя, телефон и почта на момент
     // оформления сохраняются в самом заказе. DO UPDATE ничего не меняет - он нужен, чтобы вернуть id.
-    const name = req.customer.name.trim();
-    const phone = normalizePhone(req.customer.phone);
-    const email = req.customer.email || null;
+    const { name, phone } = req.customer;
+    const email = req.customer.email ?? null;
     const cust = await c.query<{ id: number }>(
       `INSERT INTO customer (name, phone, email) VALUES ($1, $2, $3)
        ON CONFLICT (phone) DO UPDATE SET phone = customer.phone
@@ -76,7 +69,7 @@ export async function placeOrder(pool: Pool, req: OrderRequest): Promise<PlacedO
     const order = await c.query<{ id: number }>(
       `INSERT INTO orders (customer_id, vin, customer_name, customer_phone, customer_email, access_hash)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [cust.rows[0].id, vin, name, phone, email, access.hash],
+      [cust.rows[0].id, req.vin ?? null, name, phone, email, access.hash],
     );
     const orderId = order.rows[0].id;
     for (const line of req.items) {
@@ -112,8 +105,10 @@ export async function changeStatus(pool: Pool, orderId: number, to: OrderStatus)
 }
 
 /** Приход или корректировка остатка с записью в журнал движения. */
-export async function adjustStock(pool: Pool, partId: number, delta: number, reason: "receipt" | "adjust") {
-  if (!Number.isInteger(delta) || delta === 0) throw new DomainError(["изменение остатка - ненулевое целое"]);
+export async function adjustStock(pool: Pool, partId: number, delta: unknown, reason: "receipt" | "adjust") {
+  if (typeof delta !== "number" || !Number.isInteger(delta) || delta === 0 || Math.abs(delta) > MAX_QTY) {
+    throw new DomainError([`изменение остатка - ненулевое целое число от -${MAX_QTY} до ${MAX_QTY}`]);
+  }
   return inTransaction(pool, async (c) => {
     const r = await c.query<{ qty: number }>("SELECT qty FROM stock WHERE part_id = $1 FOR UPDATE", [partId]);
     if (!r.rows[0]) throw new DomainError([`товар ${partId} не найден`], 404);

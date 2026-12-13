@@ -45,6 +45,12 @@ describe("формат VIN", () => {
     expect(validateVin(null).errors).toHaveLength(1);
     expect(validateVin(undefined).errors).toHaveLength(1);
   });
+
+  it("VIN числом или объектом - понятная ошибка, а не исключение", () => {
+    expect(validateVin(1234567890123456)).toEqual({ vin: "", errors: ["ожидается строка из 17 символов, получено число"], warnings: [] });
+    expect(validateVin({ vin: "YV2RT40A1BB123456" }).errors).toEqual(["ожидается строка из 17 символов, получено объект"]);
+    expect(normalizeVin(42)).toBe("");
+  });
 });
 
 describe("расшифровка VIN", () => {
