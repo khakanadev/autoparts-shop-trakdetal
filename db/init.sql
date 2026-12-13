@@ -121,6 +121,19 @@ CREATE TABLE IF NOT EXISTS onec_log (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Имя, телефон и почта покупателя на момент оформления хранятся в самом заказе: новый заказ
+-- с тем же телефоном не меняет данные прежних заказов. Заказам, оформленным до появления
+-- этих столбцов, данные один раз переносятся из карточки покупателя.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_name TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_phone TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT;
+UPDATE orders o
+SET customer_name = c.name, customer_phone = c.phone, customer_email = c.email
+FROM customer c
+WHERE c.id = o.customer_id AND o.customer_name IS NULL;
+ALTER TABLE orders ALTER COLUMN customer_name SET NOT NULL;
+ALTER TABLE orders ALTER COLUMN customer_phone SET NOT NULL;
+
 CREATE INDEX IF NOT EXISTS ix_part_category ON part (category_id) WHERE is_active;
 CREATE INDEX IF NOT EXISTS ix_part_name ON part (lower(name));
 CREATE INDEX IF NOT EXISTS ix_fitment_model ON fitment (model_id);

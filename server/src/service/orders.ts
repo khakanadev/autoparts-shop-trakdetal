@@ -57,16 +57,22 @@ export async function placeOrder(pool: Pool, req: OrderRequest): Promise<PlacedO
     const stockErrors = checkStock(req.items, stock);
     if (stockErrors.length) throw new DomainError(stockErrors, 409);
 
+    // Карточка покупателя находится по телефону и из формы заказа не меняется: иначе любой, кто знает
+    // чужой номер, переписал бы имя во всех заказах этого покупателя. Имя, телефон и почта на момент
+    // оформления сохраняются в самом заказе. DO UPDATE ничего не меняет - он нужен, чтобы вернуть id.
+    const name = req.customer.name.trim();
     const phone = normalizePhone(req.customer.phone);
+    const email = req.customer.email || null;
     const cust = await c.query<{ id: number }>(
       `INSERT INTO customer (name, phone, email) VALUES ($1, $2, $3)
-       ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, email = COALESCE(EXCLUDED.email, customer.email)
+       ON CONFLICT (phone) DO UPDATE SET phone = customer.phone
        RETURNING id`,
-      [req.customer.name.trim(), phone, req.customer.email || null],
+      [name, phone, email],
     );
     const order = await c.query<{ id: number }>(
-      "INSERT INTO orders (customer_id, vin) VALUES ($1, $2) RETURNING id",
-      [cust.rows[0].id, vin],
+      `INSERT INTO orders (customer_id, vin, customer_name, customer_phone, customer_email)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [cust.rows[0].id, vin, name, phone, email],
     );
     const orderId = order.rows[0].id;
     for (const line of req.items) {
@@ -118,11 +124,11 @@ export async function adjustStock(pool: Pool, partId: number, delta: number, rea
 
 export async function listOrders(pool: Pool, status?: OrderStatus) {
   const r = await pool.query(
-    `SELECT o.id, o.status, o.vin, o.created_at AS "createdAt", c.name AS customer, c.phone,
+    `SELECT o.id, o.status, o.vin, o.created_at AS "createdAt", o.customer_name AS customer, o.customer_phone AS phone,
             SUM(oi.qty * oi.price)::numeric(12,2) AS total, SUM(oi.qty)::int AS units
-     FROM orders o JOIN customer c ON c.id = o.customer_id JOIN order_item oi ON oi.order_id = o.id
+     FROM orders o JOIN order_item oi ON oi.order_id = o.id
      WHERE $1::text IS NULL OR o.status = $1
-     GROUP BY o.id, c.id ORDER BY o.id DESC LIMIT 200`,
+     GROUP BY o.id ORDER BY o.id DESC LIMIT 200`,
     [status ?? null],
   );
   return r.rows;
@@ -130,8 +136,9 @@ export async function listOrders(pool: Pool, status?: OrderStatus) {
 
 export async function getOrder(pool: Pool, id: number) {
   const o = await pool.query(
-    `SELECT o.id, o.status, o.vin, o.created_at AS "createdAt", c.name AS customer, c.phone, c.email
-     FROM orders o JOIN customer c ON c.id = o.customer_id WHERE o.id = $1`, [id]);
+    `SELECT o.id, o.status, o.vin, o.created_at AS "createdAt",
+            o.customer_name AS customer, o.customer_phone AS phone, o.customer_email AS email
+     FROM orders o WHERE o.id = $1`, [id]);
   if (!o.rows[0]) return null;
   const items = await pool.query(
     `SELECT p.id AS "partId", p.sku, p.name, oi.qty, oi.price

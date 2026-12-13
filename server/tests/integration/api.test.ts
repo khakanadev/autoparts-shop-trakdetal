@@ -303,4 +303,58 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
         Артикул: "TST-ADM-001", Наименование: "Датчик давления масла Bosch (MAN)", Остаток: 7, Марка: "MAN" })]);
     });
   });
+
+  describe("данные покупателя хранятся в заказе", () => {
+    const auth = { "x-admin-token": TOKEN };
+    /** Любая позиция, которой на складе хватит на несколько заказов */
+    const inStock = async () => (await pool.query<{ id: number }>(
+      "SELECT p.id FROM part p JOIN stock s ON s.part_id = p.id WHERE p.is_active AND s.qty >= 5 ORDER BY p.id LIMIT 1",
+    )).rows[0].id;
+    const adminList = async () =>
+      (await request(app).get("/api/admin/orders").set(auth)).body as { id: number; customer: string; phone: string }[];
+
+    it("новый заказ с тем же телефоном не меняет имя и почту в прежнем заказе", async () => {
+      const partId = await inStock();
+      const first = await request(app).post("/api/orders").send({
+        customer: { name: "Иван Петров", phone: "+79005550101", email: "ivan@example.ru" }, items: [{ partId, qty: 1 }],
+      });
+      const second = await request(app).post("/api/orders").send({
+        customer: { name: "Чужое Имя", phone: "+7 (900) 555-01-01" }, items: [{ partId, qty: 1 }],
+      });
+      expect([first.status, second.status]).toEqual([201, 201]);
+
+      const list = await adminList();
+      expect(list.find((o) => o.id === first.body.id)).toMatchObject({ customer: "Иван Петров", phone: "+79005550101" });
+      expect(list.find((o) => o.id === second.body.id)).toMatchObject({ customer: "Чужое Имя", phone: "+79005550101" });
+      const saved = await pool.query(
+        "SELECT customer_name, customer_email FROM orders WHERE id = ANY($1) ORDER BY id", [[first.body.id, second.body.id]]);
+      expect(saved.rows).toEqual([
+        { customer_name: "Иван Петров", customer_email: "ivan@example.ru" },
+        { customer_name: "Чужое Имя", customer_email: null },
+      ]);
+      // карточку покупателя форма заказа тоже не переписывает
+      const card = await pool.query("SELECT name, email FROM customer WHERE phone = '+79005550101'");
+      expect(card.rows).toEqual([{ name: "Иван Петров", email: "ivan@example.ru" }]);
+    });
+
+    it("миграция переносит данные покупателя в заказы, оформленные до появления столбцов", async () => {
+      // заказ старой версии: столбцы уже есть, но не заполнены
+      await pool.query("ALTER TABLE orders ALTER COLUMN customer_name DROP NOT NULL, ALTER COLUMN customer_phone DROP NOT NULL");
+      const cust = (await pool.query<{ id: number }>(
+        "INSERT INTO customer (name, phone) VALUES ('ООО Старый', '+79005550202') RETURNING id")).rows[0].id;
+      const old = (await pool.query<{ id: number }>("INSERT INTO orders (customer_id) VALUES ($1) RETURNING id", [cust])).rows[0].id;
+
+      await applySchema(pool, false);
+
+      const r = await pool.query("SELECT customer_name, customer_phone FROM orders WHERE id = $1", [old]);
+      expect(r.rows).toEqual([{ customer_name: "ООО Старый", customer_phone: "+79005550202" }]);
+      const cols = await pool.query(
+        `SELECT column_name, is_nullable FROM information_schema.columns
+         WHERE table_name = 'orders' AND column_name IN ('customer_name', 'customer_phone') ORDER BY column_name`);
+      expect(cols.rows).toEqual([
+        { column_name: "customer_name", is_nullable: "NO" },
+        { column_name: "customer_phone", is_nullable: "NO" },
+      ]);
+    });
+  });
 });
