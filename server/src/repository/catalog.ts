@@ -81,6 +81,7 @@ export async function findParts(db: Db, f: PartFilter): Promise<PartRow[]> {
       fit.push(`md.make_id = $${args.length}`);
     }
     if (f.year) {
+      // условие на годы с открытыми границами - как в find_parts примера руководителя t26_autoparts
       args.push(f.year);
       const n = `$${args.length}`;
       fit.push(`(f.year_from IS NULL OR f.year_from <= ${n}) AND (f.year_to IS NULL OR f.year_to >= ${n})`);

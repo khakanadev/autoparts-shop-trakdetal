@@ -6,6 +6,8 @@ import {
 
 const customer = { name: "ООО Трак", phone: "+7 (900) 123-45-67" };
 
+// Набор товаров BRK-01, FLT-07, LMP-02 - как в test_t26.py примера руководителя t26_autoparts
+// (цена FLT-07 изменена на 950.10, чтобы проверить счёт в копейках), плюс снятый с продажи OLD-01.
 const stock = new Map<number, StockInfo>([
   [1, { partId: 1, sku: "BRK-01", price: 4200, qty: 10, isActive: true }],
   [2, { partId: 2, sku: "FLT-07", price: 950.1, qty: 3, isActive: true }],

@@ -50,6 +50,7 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
     expect(r.rows[0].n).toBe(30);
   });
 
+  // Сценарий «колодки с 2012» - как test_find_by_make_model_year в примере руководителя t26_autoparts
   it("подбор по марке, модели и году учитывает диапазон применимости", async () => {
     const makes = (await request(app).get("/api/makes")).body as { id: number; name: string }[];
     const volvo = makes.find((m) => m.name === "Volvo")!;
@@ -94,6 +95,7 @@ describe.skipIf(!enabled)("API на реальной базе", () => {
     expect(mv.rows).toEqual([{ delta: -2 }]);
   });
 
+  // То же, что test_order_is_all_or_nothing в примере t26_autoparts, но на настоящей PostgreSQL
   it("заказ - всё или ничего: при нехватке одной позиции другие не списываются", async () => {
     const a = await partId("FLT-VF-001");
     const b = await partId("ENG-MB-004"); // на складе 1

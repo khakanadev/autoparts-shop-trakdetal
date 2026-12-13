@@ -35,7 +35,16 @@ export interface PlacedOrder {
   accessCode: string;
 }
 
-/** Оформление заказа. input - тело запроса как есть: типы и значения проверяет parseOrderRequest. */
+/**
+ * Оформление заказа по принципу «всё или ничего». Принцип взят из примера руководителя t26_autoparts
+ * (core.py, Shop.place_order; тест test_order_is_all_or_nothing): проверка остатков и списание в одной
+ * транзакции, при нехватке любой позиции - откат, отказ с текстом «недостаточно …: на складе …, нужно …».
+ * Изменено: PostgreSQL вместо SQLite и блокировка строк остатка SELECT … FOR UPDATE в порядке id вместо
+ * общей блокировки процесса Python - работает и между несколькими экземплярами сервера; все позиции
+ * проверяются до первой записи, и покупатель получает весь список нехваток, а не первую; сумма считается
+ * в копейках целыми числами; каждое списание пишется в журнал stock_movement; ответ на нехватку - 409.
+ * input - тело запроса как есть: типы и значения проверяет parseOrderRequest.
+ */
 export async function placeOrder(pool: Pool, input: unknown): Promise<PlacedOrder> {
   const { order: req, errors } = parseOrderRequest(input);
   if (!req) throw new DomainError(errors);
