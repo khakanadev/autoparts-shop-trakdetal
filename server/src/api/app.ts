@@ -1,4 +1,3 @@
-// HTTP API. Модуль ничего не создаёт сам: пул соединений и настройки приходят аргументами.
 import express, { type NextFunction, type Request, type Response } from "express";
 import type { Pool } from "pg";
 import { MAX_PRICE } from "../domain/card.js";
@@ -19,7 +18,7 @@ import { log } from "../log.js";
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 
-// Express 4 не ловит ошибки async-обработчиков сам - оборачиваем
+// express 4 не ловит ошибки в async
 const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
 
 /** Номер из адреса (/api/parts/:id): не число или больше предела столбца - 400, а не ошибка базы и 500. */

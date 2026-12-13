@@ -1,4 +1,3 @@
-// Карточки товаров целиком (с категорией и применимостью) и состояние обмена с 1С.
 import type { Card } from "../domain/card.js";
 import type { Fit } from "../domain/priceList.js";
 import type { Db } from "./catalog.js";
@@ -6,12 +5,10 @@ import type { Db } from "./catalog.js";
 export interface StoredCard {
   id: number;
   card: Card;
-  /** Хеш карточки на момент последней синхронизации с 1С; null - с 1С ещё не согласована. */
   syncHash: string | null;
   qty: number;
 }
 
-/** Карточки по артикулам (без списка - все). Ключ результата - артикул. */
 export async function loadCards(db: Db, skus?: string[]): Promise<Map<string, StoredCard>> {
   const r = await db.query<{
     id: number; sku: string; name: string; category: string; brand: string; oem: string | null;
@@ -41,11 +38,6 @@ export async function loadCards(db: Db, skus?: string[]): Promise<Map<string, St
   }]));
 }
 
-/**
- * Добавляет или обновляет товар по артикулу вместе с применимостью. Остаток не трогает:
- * новому товару заводится строка остатка с initialQty (приход пишется в журнал движения).
- * Категория, которой ещё нет, создаётся - так в каталог попадают новые группы из 1С.
- */
 export async function saveCard(
   db: Db,
   card: Card,

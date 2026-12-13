@@ -1,10 +1,4 @@
-"""Сборка внешней обработки 1С «Синхронизация с сайтом ТракДеталь» (SyncTrakdetal.epf) без конфигуратора.
-
-Обработка .epf - контейнер 1С: внутри описание объекта, формы и тексты модулей (сжаты deflate).
-Скрипт берёт готовую обработку с формой и одной кнопкой (template.epf), подставляет текст модуля
-формы из sync_form_module.bsl, меняет имя, синоним и заголовок кнопки и записывает новый файл.
-Запуск: python3 -I 1c/build_epf.py  (результат: 1c/SyncTrakdetal.epf)
-"""
+"""Сборка SyncTrakdetal.epf из template.epf и sync_form_module.bsl: python3 -I 1c/build_epf.py"""
 import struct
 import sys
 import zlib
@@ -27,9 +21,6 @@ STUB = """// Форма не используется. Синхронизаци�
 КонецПроцедуры
 """
 
-
-# ---------- контейнер 1С ----------
-
 def read_block(d: bytes, off: int) -> bytes:
     doc_len = int(d[off + 2:off + 10], 16)
     out = bytearray()
@@ -41,7 +32,6 @@ def read_block(d: bytes, off: int) -> bytes:
         if nxt == 0x7FFFFFFF:
             return bytes(out[:doc_len])
         off = nxt
-
 
 def parse(d: bytes):
     assert struct.unpack("<i", d[:4])[0] == 0x7FFFFFFF, "это не контейнер 1С"
@@ -56,11 +46,9 @@ def parse(d: bytes):
         entries.append([name, hdr, read_block(d, da)])
     return d[:16], entries
 
-
 def block(data: bytes, minsize: int = 0) -> bytes:
     size = max(len(data), minsize)
     return b"\r\n%08x %08x 7fffffff \r\n" % (len(data), size) + data + b"\x00" * (size - len(data))
-
 
 def build(head: bytes, entries) -> bytes:
     tocsize = max(12 * len(entries), 512)
@@ -74,17 +62,12 @@ def build(head: bytes, entries) -> bytes:
         toc += struct.pack("<iii", ha, da, 0x7FFFFFFF)
     return head + block(toc, tocsize) + body
 
-
 def inflate(b: bytes) -> str:
     return zlib.decompress(b, -15).decode("utf-8-sig")
-
 
 def deflate(text: str) -> bytes:
     c = zlib.compressobj(9, zlib.DEFLATED, -15)
     return c.compress(("﻿" + text).encode("utf-8")) + c.flush()
-
-
-# ---------- текст модуля внутри файла формы ----------
 
 def module_span(form: str) -> tuple[int, int]:
     """Позиции строкового литерала с текстом модуля: он начинается с комментария "//"."""
@@ -97,7 +80,6 @@ def module_span(form: str) -> tuple[int, int]:
             continue
         return start, j + 1
 
-
 def put_module(form: str, module: str) -> str:
     assert module.lstrip().startswith("//"), "модуль должен начинаться с комментария"
     # строки модуля внутри формы разделены одиночным CR - так их хранит сама 1С
@@ -105,16 +87,13 @@ def put_module(form: str, module: str) -> str:
     a, b = module_span(form)
     return form[:a] + '"' + module.replace('"', '""') + '"' + form[b:]
 
-
 def get_module(form: str) -> str:
     a, b = module_span(form)
     return form[a + 1:b - 1].replace('""', '"').replace("\r", "\n")
 
-
 def replace_once(text: str, old: str, new: str) -> str:
     assert text.count(old) == 1, f"в шаблоне ожидалась одна строка {old!r}, найдено {text.count(old)}"
     return text.replace(old, new)
-
 
 def main() -> None:
     module = MODULE.read_text(encoding="utf-8")
@@ -149,7 +128,6 @@ def main() -> None:
 
     OUT.write_bytes(data)
     print(f"{OUT.name}: {len(data)} байт, модуль {module.count(chr(10))} строк")
-
 
 if __name__ == "__main__":
     sys.exit(main())

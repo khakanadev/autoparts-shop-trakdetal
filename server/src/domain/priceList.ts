@@ -1,7 +1,3 @@
-// Разбор и проверка прайс-листа поставщика (CSV, разделитель ";").
-// Формат: sku;name;category;brand;oem;price;qty;fits
-// fits: "Volvo FH 2012-2020|Scania R 2010-" (год "по" можно не указывать)
-
 export interface Fit {
   make: string;
   model: string;
@@ -27,7 +23,6 @@ export interface RejectedRow {
   reason: string;
 }
 
-/** Справочники, по которым сверяется строка: категории и модели по маркам. */
 export interface Directory {
   categories: Set<string>;
   models: Map<string, Set<string>>;
@@ -105,7 +100,6 @@ export function validateRow(cells: string[], lineNo: number, dir: Directory, now
   };
 }
 
-/** Делит файл на корректные строки и отклонённые с причиной. Повтор артикула в файле - отклонение. */
 export function parsePriceList(text: string, dir: Directory, now: Date = new Date()): {
   valid: PriceRow[];
   rejected: RejectedRow[];

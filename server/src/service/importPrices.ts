@@ -1,5 +1,3 @@
-// Загрузка прайс-листа поставщика: корректные строки обновляют каталог и остатки,
-// отклонённые сохраняются вместе с причиной. Хранилище приходит параметром.
 import { parsePriceList } from "../domain/priceList.js";
 import type { PriceStore } from "../repository/priceStore.js";
 

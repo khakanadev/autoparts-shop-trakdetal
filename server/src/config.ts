@@ -1,5 +1,3 @@
-// Все настройки читаются из переменных окружения в одном месте (методичка 5).
-
 export interface Settings {
   dbHost: string;
   dbPort: number;

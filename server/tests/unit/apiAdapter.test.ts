@@ -1,5 +1,3 @@
-// Тесты HTTP-слоя без базы: вместо пула соединений - заглушка, которая падает при любом обращении.
-// Так проверяется, что некорректный запрос отсекается до похода в базу.
 import request from "supertest";
 import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";

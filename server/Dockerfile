@@ -1,7 +1,5 @@
-# Сборка в два этапа: в первом компилируем TypeScript, во втором - только то, что нужно для запуска
 FROM node:22-slim AS build
 WORKDIR /srv/server
-# Сначала зависимости (слой кэшируется, пока не меняется package-lock.json), потом код
 COPY server/package.json server/package-lock.json ./
 RUN npm ci
 COPY server/ ./

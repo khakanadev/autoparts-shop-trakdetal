@@ -1,4 +1,3 @@
-// Сервис загрузки прайс-листа на хранилище в памяти: без базы, тот же код, что работает с PostgreSQL.
 import { describe, expect, it } from "vitest";
 import type { Directory } from "../../src/domain/priceList.js";
 import { InMemoryPriceStore } from "../../src/repository/priceStore.js";

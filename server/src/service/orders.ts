@@ -1,5 +1,3 @@
-// Сценарии заказа. Списание остатков и создание заказа выполняются в одной транзакции:
-// при нехватке любой позиции не меняется ничего ("всё или ничего").
 import type { Pool, PoolClient } from "pg";
 import { newAccessCode, normalizeAccessCode, verifyAccessCode } from "../domain/accessCode.js";
 import { MAX_QTY } from "../domain/input.js";
@@ -113,7 +111,6 @@ export async function changeStatus(pool: Pool, orderId: number, to: OrderStatus)
   });
 }
 
-/** Приход или корректировка остатка с записью в журнал движения. */
 export async function adjustStock(pool: Pool, partId: number, delta: unknown, reason: "receipt" | "adjust") {
   if (typeof delta !== "number" || !Number.isInteger(delta) || delta === 0 || Math.abs(delta) > MAX_QTY) {
     throw new DomainError([`изменение остатка - ненулевое целое число от -${MAX_QTY} до ${MAX_QTY}`]);

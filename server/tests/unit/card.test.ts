@@ -1,4 +1,3 @@
-// Карточка товара и формат обмена с 1С: чистые функции, без базы.
 import { describe, expect, it } from "vitest";
 import { cardHash, validateCard, type Card } from "../../src/domain/card.js";
 import { fromOneC, oneCName, parseDescription, siteName, toOneC } from "../../src/domain/oneC.js";

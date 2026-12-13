@@ -1,5 +1,3 @@
-// Простой журнал в формате "время уровень сообщение"; в Docker его читают через docker compose logs.
-
 function write(level: string, msg: string): void {
   if (process.env.LOG_SILENT === "1") return;
   const line = `${new Date().toISOString()} ${level} ${msg}`;

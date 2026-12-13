@@ -1,4 +1,3 @@
-// Корзина покупателя. Хранится в localStorage, чтобы не терялась при перезагрузке страницы.
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Part } from "./api/client";
 
@@ -31,7 +30,6 @@ function load(): { lines: CartLine[]; vin: string } {
   }
 }
 
-/** Количество в строке корзины ограничено остатком на складе. */
 export function clampQty(qty: number, available: number): number {
   if (!Number.isFinite(qty)) return 1;
   return Math.max(1, Math.min(Math.floor(qty), Math.max(available, 1)));

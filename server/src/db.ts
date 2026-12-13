@@ -4,7 +4,7 @@ import pg from "pg";
 import type { Settings } from "./config.js";
 import { log } from "./log.js";
 
-// NUMERIC приходит из драйвера строкой; цены в магазине умещаются в number без потери точности
+// NUMERIC приходит строкой
 pg.types.setTypeParser(pg.types.builtins.NUMERIC, (v) => Number(v));
 pg.types.setTypeParser(pg.types.builtins.INT8, (v) => Number(v));
 
@@ -19,7 +19,6 @@ export function createPool(s: Settings): pg.Pool {
   });
 }
 
-/** Ждёт готовности базы: Compose проверяет healthcheck, а это подстраховка в коде. */
 export async function waitForDb(pool: pg.Pool, attempts = 30, pauseMs = 1000): Promise<void> {
   for (let i = 1; i <= attempts; i++) {
     try {
@@ -36,7 +35,6 @@ export async function waitForDb(pool: pg.Pool, attempts = 30, pauseMs = 1000): P
 
 export const DB_DIR = process.env.DB_DIR ?? path.resolve(process.cwd(), "..", "db");
 
-/** Применяет схему и начальные данные. Оба скрипта идемпотентны. */
 export async function applySchema(pool: pg.Pool, withSeed = true): Promise<void> {
   const files = withSeed ? ["init.sql", "seed.sql"] : ["init.sql"];
   const client = await pool.connect();
